@@ -56,10 +56,10 @@ WSGI_APPLICATION = "core.wsgi.application"
 DATABASES = {
     "default": {
         "ENGINE": "django.db.backends.postgresql",
-        "NAME": os.getenv("POSTGRES_DB", "system"),
-        "USER": os.getenv("POSTGRES_USER", "system_user"),
-        "PASSWORD": os.getenv("POSTGRES_PASSWORD", "secret"),
-        "HOST": os.getenv("POSTGRES_HOST", "localhost"),
+        "NAME": os.getenv("POSTGRES_DB", "postgres"),
+        "USER": os.getenv("POSTGRES_USER", "postgres.impnjjlfcwklrahewoiz"),
+        "PASSWORD": os.getenv("POSTGRES_PASSWORD", "dVGpBHnXh4xeZuUF"),
+        "HOST": os.getenv("POSTGRES_HOST", "aws-1-us-west-2.pooler.supabase.com"),
         "PORT": os.getenv("POSTGRES_PORT", "5432"),
     }
 }
