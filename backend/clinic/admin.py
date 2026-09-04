@@ -1,6 +1,19 @@
 from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin
+from django.contrib.auth.forms import UserCreationForm, UserChangeForm
 from .models import Usuario, Profissional, Servico, Sala, Paciente, Agendamento, Pagamento
+
+
+class UsuarioCreationForm(UserCreationForm):
+    class Meta:
+        model = Usuario
+        fields = ("email", "nome", "papel", "profissional")
+
+
+class UsuarioChangeForm(UserChangeForm):
+    class Meta:
+        model = Usuario
+        fields = ("email", "nome", "papel", "profissional", "is_staff", "is_active")
 
 
 @admin.register(Profissional)
@@ -20,7 +33,7 @@ class SalaAdmin(admin.ModelAdmin):
 
 @admin.register(Paciente)
 class PacienteAdmin(admin.ModelAdmin):
-    list_display = ["nome", "telefone"]
+    list_display = ["nome", "telefone", "email"]
 
 
 @admin.register(Agendamento)
@@ -37,6 +50,8 @@ class PagamentoAdmin(admin.ModelAdmin):
 @admin.register(Usuario)
 class UsuarioAdmin(UserAdmin):
     model = Usuario
+    form = UsuarioChangeForm
+    add_form = UsuarioCreationForm
     list_display = ["email", "nome", "papel", "is_staff", "is_active"]
     list_filter = ["papel", "is_staff", "is_active"]
     fieldsets = (

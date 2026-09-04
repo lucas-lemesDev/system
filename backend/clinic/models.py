@@ -7,28 +7,28 @@ from django.db import models
 class UsuarioManager(BaseUserManager):
     use_in_migrations = True
 
-    def _create_user(self, email, nome, senha, **extra_fields):
+    def _create_user(self, email, nome, password, **extra_fields):
         if not email:
             raise ValueError("O email deve ser informado")
         email = self.normalize_email(email)
         user = self.model(email=email, nome=nome, **extra_fields)
-        user.set_password(senha)
+        user.set_password(password)
         user.save(using=self._db)
         return user
 
-    def create_user(self, email, nome, senha=None, **extra_fields):
+    def create_user(self, email, nome, password=None, **extra_fields):
         extra_fields.setdefault("is_staff", False)
         extra_fields.setdefault("is_superuser", False)
-        return self._create_user(email, nome, senha, **extra_fields)
+        return self._create_user(email, nome, password, **extra_fields)
 
-    def create_superuser(self, email, nome, senha=None, **extra_fields):
+    def create_superuser(self, email, nome, password=None, **extra_fields):
         extra_fields.setdefault("is_staff", True)
         extra_fields.setdefault("is_superuser", True)
         if extra_fields.get("is_staff") is not True:
             raise ValueError("Superuser precisa ter is_staff=True.")
         if extra_fields.get("is_superuser") is not True:
             raise ValueError("Superuser precisa ter is_superuser=True.")
-        return self._create_user(email, nome, senha, **extra_fields)
+        return self._create_user(email, nome, password, **extra_fields)
 
 
 class Profissional(models.Model):
@@ -64,6 +64,7 @@ class Paciente(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     nome = models.TextField()
     telefone = models.TextField()
+    email = models.EmailField(blank=True, null=True)
 
     def __str__(self) -> str:
         return self.nome

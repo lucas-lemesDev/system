@@ -24,7 +24,7 @@ class SalaSerializer(serializers.ModelSerializer):
 class PacienteSerializer(serializers.ModelSerializer):
     class Meta:
         model = Paciente
-        fields = ["id", "nome", "telefone"]
+        fields = ["id", "nome", "telefone", "email"]
 
 
 class AgendamentoSerializer(serializers.ModelSerializer):

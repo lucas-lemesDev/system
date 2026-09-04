@@ -1,0 +1,6 @@
+# Define LF como padrão para todos os arquivos de texto
+* text eol=lf
+
+# Mantém arquivos binários intactos
+*.png binary
+*.jpg binary

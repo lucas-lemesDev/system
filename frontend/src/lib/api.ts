@@ -15,7 +15,7 @@ api.interceptors.request.use((config) => {
 
   if (token) {
     config.headers = config.headers ?? {};
-    config.headers.set("Authorization", `Token ${token}`);
+    config.headers["Authorization"] = `Token ${token}`;
   }
 
   return config;

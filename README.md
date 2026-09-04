@@ -40,7 +40,8 @@ A aplicação frontend usa a variável `NEXT_PUBLIC_API_URL` configurada para `h
 ```bash
 cd backend
 python -m venv .venv
-source .venv/bin/activate
+source .venv/bin/activate (linux)
+.venv\Scripts\activate (windows)
 pip install -r requirements.txt
 cp .env.example .env
 # ajuste as variáveis do .env conforme necessário

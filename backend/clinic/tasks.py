@@ -22,10 +22,11 @@ def enviar_lembretes_agendamentos():
             f"está marcado para {agendamento.data_hora_inicio:%d/%m/%Y %H:%M}.\n\n"
             "Por favor, chegue com antecedência."
         )
-        send_mail(
-            subject,
-            message,
-            None,
-            [agendamento.paciente.telefone],
-            fail_silently=True,
-        )
+        if agendamento.paciente.email:
+            send_mail(
+                subject,
+                message,
+                None,
+                [agendamento.paciente.email],
+                fail_silently=True,
+            )

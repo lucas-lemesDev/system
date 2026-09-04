@@ -57,9 +57,9 @@ DATABASES = {
     "default": {
         "ENGINE": "django.db.backends.postgresql",
         "NAME": os.getenv("POSTGRES_DB", "postgres"),
-        "USER": os.getenv("POSTGRES_USER", "postgres.impnjjlfcwklrahewoiz"),
-        "PASSWORD": os.getenv("POSTGRES_PASSWORD", "dVGpBHnXh4xeZuUF"),
-        "HOST": os.getenv("POSTGRES_HOST", "aws-1-us-west-2.pooler.supabase.com"),
+        "USER": os.getenv("POSTGRES_USER", "postgres"),
+        "PASSWORD": os.getenv("POSTGRES_PASSWORD", ""),
+        "HOST": os.getenv("POSTGRES_HOST", "localhost"),
         "PORT": os.getenv("POSTGRES_PORT", "5432"),
     }
 }
