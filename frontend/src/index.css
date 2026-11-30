@@ -1,0 +1,9 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --brand-primary: #884ca4;
+  --brand-secondary: #4b7166;
+  --brand-accent: #e2a9f1;
+}

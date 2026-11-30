@@ -1,87 +1,52 @@
-# System
+# Sistema Barbara — Gestão de Clínica
 
-Sistema de gestão clínica com backend Django + Django REST Framework e frontend Next.js.
+Sistema completo de gestão para clínica de pequeno porte (4 salas: 2 individuais, 1 sala de Pilates em grupo até 5 alunos e 1 sala livre).
 
-## Estrutura do repositório
+## Stack
 
-- `backend/` — API Django e configuração do projeto backend
-- `frontend/` — aplicação Next.js para interface do usuário
-- `docker-compose.yml` — orquestra backend, frontend, PostgreSQL e Redis
+- **Backend:** Node.js + Express + TypeScript + Prisma ORM + PostgreSQL 16 (`uuid-ossp`, `btree_gist`, `EXCLUDE USING gist`)
+- **Frontend:** React + Vite + TypeScript + Tailwind CSS (paleta `#884ca4`, `#4b7166`, `#e2a9f1`)
+- **Infraestrutura Local:** Docker Compose (`db`, `backend`, `frontend`)
 
-## Desenvolvimento
+## Configuração e Execução Local
 
-### Pré-requisitos
+1. Copie `.env.example` para `.env` (e `backend/.env` para execução local do Prisma):
+   ```bash
+   cp .env.example .env
+   ```
+2. Suba o banco PostgreSQL 16 (ou toda a stack) via Docker Compose:
+   ```bash
+   docker-compose up -d db
+   ```
+3. Instale dependências, aplique migrations e execute o seed inicial (`4 salas` + ADM `admin@exemplo.com` / `admin123`):
+   ```bash
+   cd backend
+   npm install
+   npx prisma migrate deploy
+   npx prisma db seed
+   npm run dev
+   ```
+4. Em outro terminal, inicie o frontend Vite:
+   ```bash
+   cd frontend
+   npm install
+   npm run dev
+   ```
 
-- Docker e Docker Compose
-- Node.js e npm (se for trabalhar localmente no frontend)
-- Python 3.12 e pip (se for trabalhar localmente no backend)
-
-### Usando Docker Compose
-
-No diretório raiz do repositório:
-
-```bash
-docker compose up --build
-```
-
-Isso executa:
-
-- PostgreSQL em `localhost:5432`
-- Redis em `localhost:6379`
-- Backend Django em `http://localhost:8000`
-- Frontend Next.js em `http://localhost:3000`
-
-A aplicação frontend usa a variável `NEXT_PUBLIC_API_URL` configurada para `http://localhost:8000/api`.
-
-### Desenvolvimento local separado
-
-#### Backend
+## Verificação e Testes
 
 ```bash
+# Backend
 cd backend
-python -m venv .venv
-source .venv/bin/activate (linux)
-.venv\Scripts\activate (windows)
-pip install -r requirements.txt
-cp .env.example .env
-# ajuste as variáveis do .env conforme necessário
-python manage.py migrate
-python manage.py runserver
-```
+npm run lint
+npm run typecheck
+npm test
+npm run build
 
-#### Frontend
-
-```bash
+# Frontend
 cd frontend
-npm install
-npm run dev
+npm run lint
+npm run typecheck
+npm test
+npm run build
 ```
-
-## Produção
-
-### Com Docker Compose
-
-Para rodar em segundo plano com composição:
-
-```bash
-docker compose up --build -d
-```
-
-### Observações
-
-- O backend já possui `CORS_ALLOW_ALL_ORIGINS = True` para permitir comunicação entre frontend e backend durante o desenvolvimento.
-- Use variáveis de ambiente no `docker-compose.yml` para ajustar `DJANGO_SECRET_KEY`, dados do banco e configurações de Redis em produção.
-- Em ambientes de produção, substitua `DJANGO_DEBUG` por `False` e configure `DJANGO_ALLOWED_HOSTS` adequadamente.
-
-## Comandos úteis
-
-- `docker compose up --build` — inicia o ambiente de desenvolvimento gerenciado pelo Docker
-- `docker compose up --build -d` — sobe os serviços em background
-- `docker compose down` — para e remove containers, redes e volumes temporários
-- `docker compose logs -f backend` — acompanha logs do backend
-
-## Observações adicionais
-
-- O backend usa PostgreSQL e Redis via Docker Compose.
-- A API está pronta para ser consumida por `frontend` em `http://localhost:3000`.
-

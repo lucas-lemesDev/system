@@ -1,19 +1,18 @@
-FROM python:3.12-slim
-
-ENV PYTHONDONTWRITEBYTECODE=1
-ENV PYTHONUNBUFFERED=1
+FROM node:22-alpine
 
 WORKDIR /app
 
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends gcc \
-    && rm -rf /var/lib/apt/lists/*
+COPY package*.json ./
+RUN npm ci
 
-COPY requirements.txt /app/
-RUN pip install --no-cache-dir -r requirements.txt
+COPY prisma ./prisma
+RUN npx prisma generate
 
-COPY . /app/
+COPY tsconfig.json ./
+COPY src ./src
 
-EXPOSE 8000 
+RUN npm run build
 
-CMD ["python", "manage.py", "runserver", "0.0.0.0:8000"]
+EXPOSE 3001
+
+CMD ["sh", "-c", "npx prisma migrate deploy && node dist/src/server.js"]

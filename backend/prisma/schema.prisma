@@ -1,0 +1,221 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  ADM
+  PROFISSIONAL
+  PACIENTE
+
+  @@map("user_role")
+}
+
+enum AppointmentStatus {
+  AGENDADO
+  CONFIRMADO
+  REALIZADO
+  CANCELADO
+
+  @@map("appointment_status")
+}
+
+enum PaymentMethod {
+  DINHEIRO
+  PIX
+  CARTAO_CREDITO
+  CARTAO_DEBITO
+  CONVENIO
+
+  @@map("payment_method")
+}
+
+enum NotificationType {
+  NOVO_AGENDAMENTO
+  CANCELAMENTO
+  CONCLUIDO
+  REAGENDAMENTO
+
+  @@map("notification_type")
+}
+
+model Usuario {
+  id            String   @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  nome          String   @db.VarChar(100)
+  email         String   @unique @db.VarChar(150)
+  senha_hash    String   @db.VarChar(255)
+  cpf           String   @unique @db.VarChar(14)
+  telefone      String?  @db.VarChar(20)
+  especialidade String?  @db.VarChar(100)
+  role          UserRole @default(PACIENTE)
+  ativo         Boolean  @default(true)
+  criado_em     DateTime @default(now()) @db.Timestamptz(6)
+  atualizado_em DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+
+  servicos_vinculados    ProfissionalServico[]
+  horarios_fixos         HorarioFixo[]
+  agendamentos_paciente  Agendamento[]             @relation("AgendamentoPaciente")
+  agendamentos_prof      Agendamento[]             @relation("AgendamentoProfissional")
+  participacoes          AgendamentoParticipante[]
+  pagamentos_paciente    Pagamento[]               @relation("PagamentoPaciente")
+  pagamentos_registrados Pagamento[]               @relation("PagamentoRegistrador")
+  logs_acesso            LogAcesso[]
+  notificacoes           Notificacao[]
+
+  @@index([email], map: "idx_usuarios_email")
+  @@map("usuarios")
+}
+
+model Sala {
+  id         String   @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  nome       String   @db.VarChar(50)
+  descricao  String?  @db.Text
+  capacidade Int?     @default(1)
+  ativa      Boolean  @default(true)
+  criado_em  DateTime @default(now()) @db.Timestamptz(6)
+
+  horarios_fixos HorarioFixo[]
+  agendamentos   Agendamento[]
+
+  @@map("salas")
+}
+
+model Servico {
+  id              String  @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  nome            String  @db.VarChar(100)
+  duracao_minutos Int     @default(30)
+  preco_padrao    Decimal @db.Decimal(10, 2)
+  ativo           Boolean @default(true)
+
+  profissionais  ProfissionalServico[]
+  horarios_fixos HorarioFixo[]
+  agendamentos   Agendamento[]
+
+  @@map("servicos")
+}
+
+model ProfissionalServico {
+  profissional_id String @db.Uuid
+  servico_id      String @db.Uuid
+
+  profissional Usuario @relation(fields: [profissional_id], references: [id], onDelete: Cascade)
+  servico      Servico @relation(fields: [servico_id], references: [id], onDelete: Cascade)
+
+  @@id([profissional_id, servico_id])
+  @@map("profissional_servicos")
+}
+
+model HorarioFixo {
+  id                String   @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  sala_id           String   @db.Uuid
+  profissional_id   String   @db.Uuid
+  servico_id        String   @db.Uuid
+  dia_semana        Int      @db.SmallInt
+  horario_inicio    DateTime @db.Time(6)
+  horario_fim       DateTime @db.Time(6)
+  capacidade_maxima Int      @default(5)
+  ativo             Boolean  @default(true)
+  criado_em         DateTime @default(now()) @db.Timestamptz(6)
+
+  sala         Sala          @relation(fields: [sala_id], references: [id], onDelete: Cascade)
+  profissional Usuario       @relation(fields: [profissional_id], references: [id], onDelete: Cascade)
+  servico      Servico       @relation(fields: [servico_id], references: [id], onDelete: Cascade)
+  agendamentos Agendamento[]
+
+  @@map("horarios_fixos")
+}
+
+model Agendamento {
+  id                String            @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  paciente_id       String?           @db.Uuid
+  profissional_id   String            @db.Uuid
+  sala_id           String            @db.Uuid
+  servico_id        String            @db.Uuid
+  horario_fixo_id   String?           @db.Uuid
+  horario_inicio    DateTime          @db.Timestamptz(6)
+  horario_fim       DateTime          @db.Timestamptz(6)
+  status            AppointmentStatus @default(AGENDADO)
+  token_confirmacao String?           @unique @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  observacoes       String?           @db.Text
+  criado_em         DateTime          @default(now()) @db.Timestamptz(6)
+  atualizado_em     DateTime          @default(now()) @updatedAt @db.Timestamptz(6)
+
+  paciente      Usuario?                  @relation("AgendamentoPaciente", fields: [paciente_id], references: [id])
+  profissional  Usuario                   @relation("AgendamentoProfissional", fields: [profissional_id], references: [id])
+  sala          Sala                      @relation(fields: [sala_id], references: [id])
+  servico       Servico                   @relation(fields: [servico_id], references: [id])
+  horario_fixo  HorarioFixo?              @relation(fields: [horario_fixo_id], references: [id], onDelete: SetNull)
+  participantes AgendamentoParticipante[]
+  pagamentos    Pagamento[]
+  notificacoes  Notificacao[]
+
+  @@index([profissional_id], map: "idx_agendamentos_profissional")
+  @@index([paciente_id], map: "idx_agendamentos_paciente")
+  @@index([horario_inicio, horario_fim], map: "idx_agendamentos_data")
+  @@map("agendamentos")
+}
+
+model AgendamentoParticipante {
+  agendamento_id    String            @db.Uuid
+  paciente_id       String            @db.Uuid
+  status            AppointmentStatus @default(AGENDADO)
+  token_confirmacao String?           @unique @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  criado_em         DateTime          @default(now()) @db.Timestamptz(6)
+
+  agendamento Agendamento @relation(fields: [agendamento_id], references: [id], onDelete: Cascade)
+  paciente    Usuario     @relation(fields: [paciente_id], references: [id], onDelete: Cascade)
+
+  @@id([agendamento_id, paciente_id])
+  @@map("agendamento_participantes")
+}
+
+model Pagamento {
+  id                String        @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  agendamento_id    String        @db.Uuid
+  paciente_id       String?       @db.Uuid
+  valor_pago        Decimal       @db.Decimal(10, 2)
+  metodo_pagamento  PaymentMethod
+  pago_em           DateTime      @default(now()) @db.Timestamptz(6)
+  registrado_por_id String        @db.Uuid
+
+  agendamento    Agendamento @relation(fields: [agendamento_id], references: [id], onDelete: Cascade)
+  paciente       Usuario?    @relation("PagamentoPaciente", fields: [paciente_id], references: [id])
+  registrado_por Usuario     @relation("PagamentoRegistrador", fields: [registrado_por_id], references: [id])
+
+  @@unique([agendamento_id, paciente_id], map: "uq_pagamento_agendamento_paciente")
+  @@map("pagamentos")
+}
+
+model LogAcesso {
+  id         String   @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  usuario_id String?  @db.Uuid
+  acao       String   @db.VarChar(100)
+  recurso    String?  @db.VarChar(150)
+  ip         String?  @db.VarChar(45)
+  criado_em  DateTime @default(now()) @db.Timestamptz(6)
+
+  usuario Usuario? @relation(fields: [usuario_id], references: [id], onDelete: SetNull)
+
+  @@index([usuario_id, criado_em], map: "idx_logs_acesso_usuario")
+  @@map("logs_acesso")
+}
+
+model Notificacao {
+  id              String           @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  destinatario_id String           @db.Uuid
+  agendamento_id  String?          @db.Uuid
+  tipo            NotificationType
+  mensagem        String           @db.Text
+  lida            Boolean          @default(false)
+  criado_em       DateTime         @default(now()) @db.Timestamptz(6)
+
+  destinatario Usuario      @relation(fields: [destinatario_id], references: [id], onDelete: Cascade)
+  agendamento  Agendamento? @relation(fields: [agendamento_id], references: [id], onDelete: SetNull)
+
+  @@index([destinatario_id, lida, criado_em(sort: Desc)], map: "idx_notificacoes_destinatario_lida")
+  @@map("notificacoes")
+}

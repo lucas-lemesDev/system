@@ -1,56 +1,68 @@
-version: "3.9"
-
 services:
   db:
-    image: postgres:16
+    image: postgres:16-alpine
+    container_name: sistema_barbara_db
+    restart: unless-stopped
     environment:
-      POSTGRES_DB: system
-      POSTGRES_USER: system_user
-      POSTGRES_PASSWORD: secret
+      POSTGRES_DB: ${POSTGRES_DB:-sistema_barbara}
+      POSTGRES_USER: ${POSTGRES_USER:-barbara_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-barbara_secret}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
     volumes:
-      - db_data:/var/lib/postgresql/data
-    ports:
-      - "5432:5432"
-
-  redis:
-    image: redis:8
-    ports:
-      - "6379:6379"
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-barbara_user} -d ${POSTGRES_DB:-sistema_barbara}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - sistema_barbara_net
 
   backend:
     build:
       context: ./backend
       dockerfile: Dockerfile
-    command: bash -c "python manage.py migrate --noinput && python manage.py runserver 0.0.0.0:8000"
-    volumes:
-      - ./backend:/app
-    ports:
-      - "8000:8000"
+    container_name: sistema_barbara_backend
+    restart: unless-stopped
     environment:
-      DJANGO_SECRET_KEY: change-me
-      DJANGO_DEBUG: "True"
-      DJANGO_ALLOWED_HOSTS: "*"
-      POSTGRES_DB: system
-      POSTGRES_USER: system_user
-      POSTGRES_PASSWORD: secret
-      POSTGRES_HOST: db
-      POSTGRES_PORT: "5432"
-      CELERY_BROKER_URL: redis://redis:6379/0
-      CELERY_RESULT_BACKEND: redis://redis:6379/0
+      PORT: ${PORT:-3001}
+      NODE_ENV: ${NODE_ENV:-development}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-barbara_user}:${POSTGRES_PASSWORD:-barbara_secret}@db:5432/${POSTGRES_DB:-sistema_barbara}?schema=public
+      JWT_SECRET: ${JWT_SECRET:-dev-secret-sistema-barbara-altere-em-producao}
+      JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-8h}
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:5173}
+      CLINIC_TIMEZONE: ${CLINIC_TIMEZONE:-America/Sao_Paulo}
+      SEED_ADMIN_NAME: ${SEED_ADMIN_NAME:-Administrador}
+      SEED_ADMIN_EMAIL: ${SEED_ADMIN_EMAIL:-admin@exemplo.com}
+      SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD:-admin123}
+      SEED_ADMIN_CPF: ${SEED_ADMIN_CPF:-000.000.000-00}
+    ports:
+      - "${PORT:-3001}:3001"
     depends_on:
-      - db
-      - redis
+      db:
+        condition: service_healthy
+    networks:
+      - sistema_barbara_net
 
   frontend:
     build:
       context: ./frontend
       dockerfile: Dockerfile
+      args:
+        VITE_API_URL: ${VITE_API_URL:-http://localhost:3001/api/v1}
+    container_name: sistema_barbara_frontend
+    restart: unless-stopped
     ports:
-      - "3000:3000"
-    environment:
-      NEXT_PUBLIC_API_URL: "http://localhost:8000/api"
+      - "5173:5173"
     depends_on:
       - backend
+    networks:
+      - sistema_barbara_net
 
 volumes:
-  db_data:
+  pg_data:
+
+networks:
+  sistema_barbara_net:
+    driver: bridge
