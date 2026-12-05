@@ -6,10 +6,11 @@ import {
   LogOut,
   Users,
 } from 'lucide-react';
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useState, type ReactNode } from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
+import { useAdminNotificationsSync } from '../hooks/useAdminNotificationsSync';
 import { useAuth } from '../hooks/useAuth';
-import { apiRequest, streamAdminNotifications } from '../lib/apiClient';
+import { apiRequest } from '../lib/apiClient';
 import type { NotificationsResponseDTO } from '../types/api';
 
 interface NavItem {
@@ -35,32 +36,15 @@ export function AppShell({ children }: { children: ReactNode }) {
     }
   }, [isAdmin]);
 
-  useEffect(() => {
-    if (!isAdmin || !token) return;
-
-    void loadUnreadCount();
-
-    const controller = new AbortController();
-    void streamAdminNotifications({
-      token,
-      signal: controller.signal,
-      onConnected: (count) => setUnreadCount(count),
-      onNotification: () => setUnreadCount((prev) => prev + 1),
-    }).catch(() => {
-      // Fallback via foco da janela caso SSE desconecte
-    });
-
-    const onFocus = () => void loadUnreadCount();
-    const onNotificationsUpdated = () => void loadUnreadCount();
-    window.addEventListener('focus', onFocus);
-    window.addEventListener('barbara:notifications-updated', onNotificationsUpdated);
-
-    return () => {
-      controller.abort();
-      window.removeEventListener('focus', onFocus);
-      window.removeEventListener('barbara:notifications-updated', onNotificationsUpdated);
-    };
-  }, [isAdmin, token, loadUnreadCount]);
+  useAdminNotificationsSync({
+    enabled: isAdmin,
+    token,
+    refreshOnMount: true,
+    listenUpdatedEvent: true,
+    onRefresh: loadUnreadCount,
+    onConnected: (count) => setUnreadCount(count),
+    onNotification: () => setUnreadCount((prev) => prev + 1),
+  });
 
   const navItems: NavItem[] = [
     { to: '/agenda', label: 'Agenda', icon: CalendarDays },

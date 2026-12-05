@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "description": "API REST em Node.js + Express + TypeScript + Prisma para o Sistema Barbara",
-  "main": "dist/server.js",
+  "main": "dist/src/server.js",
   "prisma": {
     "seed": "tsx prisma/seed.ts"
   },
@@ -14,6 +14,7 @@
     "lint": "eslint .",
     "test": "vitest run",
     "test:watch": "vitest",
+    "postinstall": "prisma generate",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate deploy",
     "prisma:seed": "tsx prisma/seed.ts"

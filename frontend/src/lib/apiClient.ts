@@ -1,6 +1,10 @@
 import type { NotificationDTO } from '../types/api';
 
-const API_BASE_URL = (import.meta.env.VITE_API_URL as string | undefined) ?? 'http://localhost:3001/api/v1';
+const API_BASE_URL = (
+  (import.meta.env.VITE_API_URL as string | undefined) ?? 'http://localhost:3001/api/v1'
+)
+  .trim()
+  .replace(/\/+$/, '');
 
 export const TOKEN_STORAGE_KEY = 'barbara_auth_token';
 export const USER_STORAGE_KEY = 'barbara_auth_user';
