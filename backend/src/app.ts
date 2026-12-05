@@ -17,10 +17,18 @@ import { usersRouter } from './routes/users.routes';
 export function createApp() {
   const app = express();
 
-  app.use(helmet());
+  const allowedOrigins = env.CORS_ORIGIN.split(',')
+    .map((origin) => origin.trim().replace(/\/+$/, ''))
+    .filter(Boolean);
+
+  app.use(
+    helmet({
+      crossOriginResourcePolicy: { policy: 'cross-origin' },
+    }),
+  );
   app.use(
     cors({
-      origin: env.CORS_ORIGIN.split(',').map((origin) => origin.trim()),
+      origin: allowedOrigins,
       credentials: true,
     }),
   );

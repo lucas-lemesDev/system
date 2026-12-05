@@ -1,7 +1,8 @@
 import { Bell, Check } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
+import { useAdminNotificationsSync } from '../hooks/useAdminNotificationsSync';
 import { useAuth } from '../hooks/useAuth';
-import { ApiError, apiRequest, streamAdminNotifications } from '../lib/apiClient';
+import { ApiError, apiRequest } from '../lib/apiClient';
 import { formatClinicDateTime } from '../lib/timezone';
 import type { NotificationDTO, NotificationsResponseDTO, NotificationType } from '../types/api';
 
@@ -35,30 +36,16 @@ export function NotificationsPage() {
     void loadNotifications();
   }, [loadNotifications]);
 
-  useEffect(() => {
-    if (!token) return;
-    const controller = new AbortController();
-
-    void streamAdminNotifications({
-      token,
-      signal: controller.signal,
-      onConnected: (count) => setUnreadCount(count),
-      onNotification: (notif) => {
-        setNotifications((prev) => [notif, ...prev.filter((n) => n.id !== notif.id)]);
-        setUnreadCount((prev) => prev + 1);
-      },
-    }).catch(() => {
-      // Fallback via focus abaixo
-    });
-
-    const onFocus = () => void loadNotifications();
-    window.addEventListener('focus', onFocus);
-
-    return () => {
-      controller.abort();
-      window.removeEventListener('focus', onFocus);
-    };
-  }, [token, loadNotifications]);
+  useAdminNotificationsSync({
+    enabled: Boolean(token),
+    token,
+    onRefresh: loadNotifications,
+    onConnected: (count) => setUnreadCount(count),
+    onNotification: (notif) => {
+      setNotifications((prev) => [notif, ...prev.filter((n) => n.id !== notif.id)]);
+      setUnreadCount((prev) => prev + 1);
+    },
+  });
 
   const handleMarkAsRead = async (id: string) => {
     try {
