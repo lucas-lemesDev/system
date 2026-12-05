@@ -60,6 +60,21 @@ jobs:
       - name: Pull Vercel Project Settings & Environment
         run: vercel pull --yes --environment=production --token=${{ secrets.VERCEL_TOKEN }}
 
+      - name: Pull Frontend Production Env for Vite
+        env:
+          FALLBACK_VITE_API_URL: ${{ secrets.VITE_API_URL }}
+        run: |
+          vercel env pull frontend/.env.production.local --environment=production --yes --token=${{ secrets.VERCEL_TOKEN }}
+          touch frontend/.env.production.local
+          if ! grep -Eq '^VITE_API_URL="?[^"\r\n]+' frontend/.env.production.local; then
+            if [ -n "$FALLBACK_VITE_API_URL" ]; then
+              printf 'VITE_API_URL=%s\n' "$FALLBACK_VITE_API_URL" >> frontend/.env.production.local
+            else
+              echo "::error::VITE_API_URL não encontrada em Environment Variables (Production) do projeto Frontend na Vercel nem nos Secrets do GitHub."
+              exit 1
+            fi
+          fi
+
       - name: Build Prebuilt Output
         run: vercel build --prod --token=${{ secrets.VERCEL_TOKEN }}
 
