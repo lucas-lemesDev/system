@@ -14,7 +14,7 @@ const TYPE_STYLES: Record<NotificationType, { label: string; badge: string }> = 
 };
 
 export function NotificationsPage() {
-  const { token } = useAuth();
+  const { isAdmin } = useAuth();
   const [notifications, setNotifications] = useState<NotificationDTO[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [onlyUnread, setOnlyUnread] = useState(false);
@@ -37,8 +37,7 @@ export function NotificationsPage() {
   }, [loadNotifications]);
 
   useAdminNotificationsSync({
-    enabled: Boolean(token),
-    token,
+    enabled: isAdmin,
     onRefresh: loadNotifications,
     onConnected: (count) => setUnreadCount(count),
     onNotification: (notif) => {

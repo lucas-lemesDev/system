@@ -1,13 +1,10 @@
 import type { NotificationDTO } from '../types/api';
 
 const API_BASE_URL = (
-  (import.meta.env.VITE_API_URL as string | undefined) ?? 'http://localhost:3001/api/v1'
+  (import.meta.env.VITE_API_URL as string | undefined) ?? '/api/v1'
 )
   .trim()
   .replace(/\/+$/, '');
-
-export const TOKEN_STORAGE_KEY = 'barbara_auth_token';
-export const USER_STORAGE_KEY = 'barbara_auth_user';
 
 export class ApiError extends Error {
   public readonly status: number;
@@ -37,16 +34,13 @@ export async function apiRequest<T>(
   if (!headers.has('Content-Type') && rest.body !== undefined) {
     headers.set('Content-Type', 'application/json');
   }
-
-  if (!skipAuth) {
-    const token = localStorage.getItem(TOKEN_STORAGE_KEY);
-    if (token) {
-      headers.set('Authorization', `Bearer ${token}`);
-    }
+  if (!headers.has('X-Requested-With')) {
+    headers.set('X-Requested-With', 'XMLHttpRequest');
   }
 
   const response = await fetch(`${API_BASE_URL}${path}`, {
     ...rest,
+    credentials: 'include',
     headers,
   });
 
@@ -66,16 +60,16 @@ export async function apiRequest<T>(
 }
 
 export async function streamAdminNotifications(params: {
-  token: string;
   signal: AbortSignal;
   onConnected?: (unreadCount: number) => void;
   onNotification: (notification: NotificationDTO) => void;
 }): Promise<void> {
   const response = await fetch(`${API_BASE_URL}/notifications/stream`, {
     method: 'GET',
+    credentials: 'include',
     headers: {
-      Authorization: `Bearer ${params.token}`,
       Accept: 'text/event-stream',
+      'X-Requested-With': 'XMLHttpRequest',
     },
     signal: params.signal,
   });

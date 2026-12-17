@@ -8,14 +8,12 @@ import * as apiClient from '../lib/apiClient';
 
 interface HookProps {
   enabled?: boolean;
-  token?: string | null;
   onRefresh: () => void;
 }
 
-function SyncHarness({ enabled = true, token = 'jwt-token', onRefresh }: HookProps) {
+function SyncHarness({ enabled = true, onRefresh }: HookProps) {
   useAdminNotificationsSync({
     enabled,
-    token,
     onRefresh,
     onNotification: vi.fn(),
   });

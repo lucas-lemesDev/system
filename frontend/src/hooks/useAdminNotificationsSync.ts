@@ -6,7 +6,6 @@ export const NOTIFICATION_POLL_INTERVAL_MS = 30_000;
 
 interface UseAdminNotificationsSyncParams {
   enabled: boolean;
-  token: string | null;
   refreshOnMount?: boolean;
   listenUpdatedEvent?: boolean;
   pollIntervalMs?: number;
@@ -20,7 +19,6 @@ interface UseAdminNotificationsSyncParams {
  */
 export function useAdminNotificationsSync({
   enabled,
-  token,
   refreshOnMount = false,
   listenUpdatedEvent = false,
   pollIntervalMs = NOTIFICATION_POLL_INTERVAL_MS,
@@ -39,7 +37,7 @@ export function useAdminNotificationsSync({
   }, [onRefresh, onConnected, onNotification]);
 
   useEffect(() => {
-    if (!enabled || !token) return;
+    if (!enabled) return;
 
     if (refreshOnMount) {
       void onRefreshRef.current();
@@ -58,7 +56,6 @@ export function useAdminNotificationsSync({
     };
 
     void streamAdminNotifications({
-      token,
       signal: controller.signal,
       onConnected: (count) => onConnectedRef.current?.(count),
       onNotification: (notif) => onNotificationRef.current(notif),
@@ -89,5 +86,5 @@ export function useAdminNotificationsSync({
         window.removeEventListener('barbara:notifications-updated', handleRefresh);
       }
     };
-  }, [enabled, token, refreshOnMount, listenUpdatedEvent, pollIntervalMs]);
+  }, [enabled, refreshOnMount, listenUpdatedEvent, pollIntervalMs]);
 }

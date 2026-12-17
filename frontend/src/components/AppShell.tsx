@@ -4,6 +4,7 @@ import {
   CalendarClock,
   CreditCard,
   LogOut,
+  UserCircle,
   Users,
 } from 'lucide-react';
 import { useCallback, useState, type ReactNode } from 'react';
@@ -18,11 +19,12 @@ interface NavItem {
   label: string;
   icon: typeof CalendarDays;
   admOnly?: boolean;
+  clinicalOnly?: boolean;
   badge?: number;
 }
 
 export function AppShell({ children }: { children: ReactNode }) {
-  const { user, token, isAdmin, logout } = useAuth();
+  const { user, isAdmin, logout } = useAuth();
   const navigate = useNavigate();
   const [unreadCount, setUnreadCount] = useState(0);
 
@@ -38,7 +40,6 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   useAdminNotificationsSync({
     enabled: isAdmin,
-    token,
     refreshOnMount: true,
     listenUpdatedEvent: true,
     onRefresh: loadUnreadCount,
@@ -46,9 +47,11 @@ export function AppShell({ children }: { children: ReactNode }) {
     onNotification: () => setUnreadCount((prev) => prev + 1),
   });
 
+  const isStaff = user?.role === 'ADM' || user?.role === 'PROFISSIONAL';
+
   const navItems: NavItem[] = [
-    { to: '/agenda', label: 'Agenda', icon: CalendarDays },
-    { to: '/cadastros', label: 'Cadastros', icon: Users },
+    { to: '/agenda', label: 'Agenda', icon: CalendarDays, clinicalOnly: true },
+    { to: '/cadastros', label: 'Cadastros', icon: Users, clinicalOnly: true },
     { to: '/grade-fixa', label: 'Grade Fixa Pilates', icon: CalendarClock, admOnly: true },
     {
       to: '/notificacoes',
@@ -57,11 +60,12 @@ export function AppShell({ children }: { children: ReactNode }) {
       admOnly: true,
       badge: unreadCount,
     },
-    { to: '/financeiro', label: 'Pagamentos e Relatórios', icon: CreditCard },
-  ].filter((item) => !item.admOnly || isAdmin);
+    { to: '/financeiro', label: 'Pagamentos e Relatórios', icon: CreditCard, clinicalOnly: true },
+    { to: '/perfil', label: 'Meu Perfil', icon: UserCircle },
+  ].filter((item) => (!item.admOnly || isAdmin) && (!item.clinicalOnly || isStaff));
 
-  const handleLogout = () => {
-    logout();
+  const handleLogout = async () => {
+    await logout();
     navigate('/login', { replace: true });
   };
 
@@ -119,7 +123,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             </div>
             <button
               type="button"
-              onClick={handleLogout}
+              onClick={() => void handleLogout()}
               title="Sair"
               className="rounded-lg p-2 text-slate-500 hover:bg-red-50 hover:text-red-600 transition-colors"
             >

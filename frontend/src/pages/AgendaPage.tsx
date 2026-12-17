@@ -714,7 +714,11 @@ export function AgendaPage() {
                   <p className="text-sm font-semibold text-slate-900">
                     Paciente: {selectedAppt.paciente.nome}
                   </p>
-                  <p className="text-xs text-slate-500">{selectedAppt.paciente.email}</p>
+                  <p className="text-xs text-slate-500">
+                    {selectedAppt.paciente.email ??
+                      selectedAppt.paciente.telefone ??
+                      'Sem contato cadastrado'}
+                  </p>
                 </div>
                 {selectedAppt.token_confirmacao && (
                   <button
@@ -789,7 +793,8 @@ export function AgendaPage() {
                     <option value="">Selecione um aluno...</option>
                     {patients.map((p) => (
                       <option key={p.id} value={p.id}>
-                        {p.nome} ({p.cpf})
+                        {p.nome}
+                        {p.cpf ? ` (${p.cpf})` : p.telefone ? ` (${p.telefone})` : ''}
                       </option>
                     ))}
                   </select>

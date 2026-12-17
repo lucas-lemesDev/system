@@ -2,13 +2,23 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AppShell } from './components/AppShell';
 import { ProtectedRoute } from './components/ProtectedRoute';
 import { AuthProvider } from './contexts/AuthContext';
+import { useAuth } from './hooks/useAuth';
 import { AgendaPage } from './pages/AgendaPage';
 import { ConfirmTokenPage } from './pages/ConfirmTokenPage';
 import { FinancialReportsPage } from './pages/FinancialReportsPage';
 import { FixedSchedulesPage } from './pages/FixedSchedulesPage';
 import { LoginPage } from './pages/LoginPage';
 import { NotificationsPage } from './pages/NotificationsPage';
+import { ProfilePage } from './pages/ProfilePage';
 import { RegistrationsPage } from './pages/RegistrationsPage';
+
+function FallbackRedirect() {
+  const { user } = useAuth();
+  if (user?.role === 'PACIENTE') {
+    return <Navigate to="/perfil" replace />;
+  }
+  return <Navigate to="/agenda" replace />;
+}
 
 export function AppRoutes() {
   return (
@@ -66,7 +76,17 @@ export function AppRoutes() {
           </ProtectedRoute>
         }
       />
-      <Route path="*" element={<Navigate to="/agenda" replace />} />
+      <Route
+        path="/perfil"
+        element={
+          <ProtectedRoute allowedRoles={['ADM', 'PROFISSIONAL', 'PACIENTE']}>
+            <AppShell>
+              <ProfilePage />
+            </AppShell>
+          </ProtectedRoute>
+        }
+      />
+      <Route path="*" element={<FallbackRedirect />} />
     </Routes>
   );
 }
