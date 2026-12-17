@@ -33,11 +33,11 @@ const createFixedScheduleSchema = z
     sala_id: z.string().uuid('sala_id inválido'),
     profissional_id: z.string().uuid('profissional_id inválido'),
     servico_id: z.string().uuid('servico_id inválido'),
-    dias_semana: z.array(z.number().int().min(0).max(6)).min(1).optional(),
+    dias_semana: z.array(z.number().int().min(0).max(6)).min(1).max(7).optional(),
     dia_semana: z.number().int().min(0).max(6).optional(),
     horario_inicio: z.string().regex(timeRegex, 'horario_inicio deve estar no formato HH:mm'),
     horario_fim: z.string().regex(timeRegex, 'horario_fim deve estar no formato HH:mm'),
-    capacidade_maxima: z.number().int().min(1).default(5),
+    capacidade_maxima: z.number().int().min(1).max(200).default(5),
   })
   .refine((data) => (data.dias_semana && data.dias_semana.length > 0) || data.dia_semana !== undefined, {
     message: 'Informe ao menos um dia da semana em dias_semana',
@@ -50,7 +50,7 @@ const updateFixedScheduleSchema = z.object({
   dia_semana: z.number().int().min(0).max(6).optional(),
   horario_inicio: z.string().regex(timeRegex, 'horario_inicio deve estar no formato HH:mm').optional(),
   horario_fim: z.string().regex(timeRegex, 'horario_fim deve estar no formato HH:mm').optional(),
-  capacidade_maxima: z.number().int().min(1).optional(),
+  capacidade_maxima: z.number().int().min(1).max(200).optional(),
   ativo: z.boolean().optional(),
 });
 

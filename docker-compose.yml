@@ -8,7 +8,7 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-barbara_user}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-barbara_secret}
     ports:
-      - "${POSTGRES_PORT:-5432}:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
       - pg_data:/var/lib/postgresql/data
     healthcheck:
@@ -29,14 +29,22 @@ services:
       PORT: ${PORT:-3001}
       NODE_ENV: ${NODE_ENV:-development}
       DATABASE_URL: postgresql://${POSTGRES_USER:-barbara_user}:${POSTGRES_PASSWORD:-barbara_secret}@db:5432/${POSTGRES_DB:-sistema_barbara}?schema=public
-      JWT_SECRET: ${JWT_SECRET:-dev-secret-sistema-barbara-altere-em-producao}
+      JWT_SECRET: ${JWT_SECRET:?Defina JWT_SECRET no arquivo .env}
       JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-8h}
       CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:5173}
       CLINIC_TIMEZONE: ${CLINIC_TIMEZONE:-America/Sao_Paulo}
+      TRUST_PROXY: ${TRUST_PROXY:-false}
+      BCRYPT_ROUNDS: ${BCRYPT_ROUNDS:-12}
+      ENABLE_SSE: ${ENABLE_SSE:-true}
+      COOKIE_NAME: ${COOKIE_NAME:-barbara_session}
+      OTP_HMAC_SECRET: ${OTP_HMAC_SECRET:?Defina OTP_HMAC_SECRET no arquivo .env}
+      OTP_TTL_MINUTES: ${OTP_TTL_MINUTES:-10}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      OTP_EMAIL_FROM: ${OTP_EMAIL_FROM:-Sistema Barbara <no-reply@sistemabarbara.local>}
       SEED_ADMIN_NAME: ${SEED_ADMIN_NAME:-Administrador}
-      SEED_ADMIN_EMAIL: ${SEED_ADMIN_EMAIL:-admin@exemplo.com}
-      SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD:-admin123}
-      SEED_ADMIN_CPF: ${SEED_ADMIN_CPF:-000.000.000-00}
+      SEED_ADMIN_EMAIL: ${SEED_ADMIN_EMAIL:-}
+      SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD:-}
+      SEED_ADMIN_CPF: ${SEED_ADMIN_CPF:-}
     ports:
       - "${PORT:-3001}:3001"
     depends_on:
@@ -50,7 +58,7 @@ services:
       context: ./frontend
       dockerfile: Dockerfile
       args:
-        VITE_API_URL: ${VITE_API_URL:-http://localhost:3001/api/v1}
+        VITE_API_URL: ${VITE_API_URL:-/api/v1}
     container_name: sistema_barbara_frontend
     restart: unless-stopped
     ports:

@@ -12,8 +12,8 @@ import { isPrismaUniqueError } from '../utils/prismaErrors';
 const createPaymentSchema = z.object({
   agendamento_id: z.string().uuid('agendamento_id inválido'),
   paciente_id: z.string().uuid('paciente_id inválido').nullish(),
-  valor_pago: z.number().positive('valor_pago deve ser maior que zero'),
-  metodo_pagamento: z.nativeEnum(PaymentMethod),
+  valor_pago: z.number().positive('valor_pago deve ser maior que zero').max(1000000),
+  metodo_pagamento: z.enum(PaymentMethod),
 });
 
 export const paymentsRouter = Router();

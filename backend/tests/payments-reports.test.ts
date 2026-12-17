@@ -2,9 +2,9 @@ import { AppointmentStatus, PaymentMethod, UserRole } from '@prisma/client';
 import bcrypt from 'bcryptjs';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { runSeed } from '../prisma/seed';
 import { createApp } from '../src/app';
 import { prisma } from '../src/lib/prisma';
+import { ensureTestAdmin, loginAs, loginAsAdmin } from './helpers/auth';
 
 describe('Payments & Reports (T4.3 & T4.4 / RN05)', () => {
   const app = createApp();
@@ -21,12 +21,8 @@ describe('Payments & Reports (T4.3 & T4.4 / RN05)', () => {
   const createdAppointmentIds: string[] = [];
 
   beforeAll(async () => {
-    await runSeed(prisma);
-    admToken = (
-      await request(app)
-        .post('/api/v1/auth/login')
-        .send({ email: 'admin@exemplo.com', senha: 'admin123' })
-    ).body.token as string;
+    await ensureTestAdmin(prisma);
+    admToken = (await loginAsAdmin(app)).token;
 
     const rooms = await prisma.sala.findMany();
     room1Id = rooms.find((r) => r.nome === 'Sala 01')!.id;
@@ -89,17 +85,9 @@ describe('Payments & Reports (T4.3 & T4.4 / RN05)', () => {
       })
     ).id;
 
-    profAToken = (
-      await request(app)
-        .post('/api/v1/auth/login')
-        .send({ email: profAEmail, senha: 'senha123' })
-    ).body.token as string;
+    profAToken = (await loginAs(app, profAEmail, 'senha123')).token;
 
-    profBToken = (
-      await request(app)
-        .post('/api/v1/auth/login')
-        .send({ email: profBEmail, senha: 'senha123' })
-    ).body.token as string;
+    profBToken = (await loginAs(app, profBEmail, 'senha123')).token;
   });
 
   afterAll(async () => {

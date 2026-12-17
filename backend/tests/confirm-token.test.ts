@@ -1,12 +1,13 @@
 import { AppointmentStatus, UserRole } from '@prisma/client';
 import bcrypt from 'bcryptjs';
+import { DateTime } from 'luxon';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { runSeed } from '../prisma/seed';
 import { createApp } from '../src/app';
 import { prisma } from '../src/lib/prisma';
+import { ensureTestAdmin, loginAsAdmin } from './helpers/auth';
 
-describe('Public confirmation via token without login (T3.6 / RN04)', () => {
+describe('Public confirmation via token without login (T3.6 / RN04 / SEC07)', () => {
   const app = createApp();
   let admToken = '';
   let profId = '';
@@ -18,18 +19,14 @@ describe('Public confirmation via token without login (T3.6 / RN04)', () => {
   const createdAppointmentIds: string[] = [];
 
   beforeAll(async () => {
-    await runSeed(prisma);
-    admToken = (
-      await request(app)
-        .post('/api/v1/auth/login')
-        .send({ email: 'admin@exemplo.com', senha: 'admin123' })
-    ).body.token as string;
+    await ensureTestAdmin(prisma);
+    admToken = (await loginAsAdmin(app)).token;
 
     const rooms = await prisma.sala.findMany();
     room1Id = rooms.find((r) => r.nome === 'Sala 01')!.id;
     pilatesRoomId = rooms.find((r) => r.nome === 'Sala Pilates')!.id;
 
-    const hash = await bcrypt.hash('senha123', 10);
+    const hash = await bcrypt.hash('senha1234', 8);
     const stamp = Date.now();
 
     const prof = await prisma.usuario.create({
@@ -86,7 +83,10 @@ describe('Public confirmation via token without login (T3.6 / RN04)', () => {
     await prisma.$disconnect();
   });
 
-  it('confirms individual appointment via token without login and rejects invalid/finalized tokens', async () => {
+  it('confirms individual appointment via token without login and rejects invalid/finalized/past tokens', async () => {
+    const futureStart = DateTime.now().plus({ days: 5 }).startOf('hour').toUTC();
+    const futureEnd = futureStart.plus({ minutes: 30 });
+
     const createRes = await request(app)
       .post('/api/v1/appointments')
       .set('Authorization', `Bearer ${admToken}`)
@@ -95,12 +95,13 @@ describe('Public confirmation via token without login (T3.6 / RN04)', () => {
         profissional_id: profId,
         sala_id: room1Id,
         servico_id: serviceId,
-        horario_inicio: '2026-12-18T13:00:00Z',
-        horario_fim: '2026-12-18T13:30:00Z',
+        horario_inicio: futureStart.toISO(),
+        horario_fim: futureEnd.toISO(),
       });
     expect(createRes.status).toBe(201);
     const apptId = createRes.body.id as string;
     const token = createRes.body.token_confirmacao as string;
+    expect(typeof token).toBe('string');
     createdAppointmentIds.push(apptId);
 
     const preview = await request(app).get(`/api/v1/appointments/confirm/${token}`);
@@ -121,20 +122,65 @@ describe('Public confirmation via token without login (T3.6 / RN04)', () => {
     expect(cancelRes.status).toBe(200);
     expect(cancelRes.body.status).toBe('CANCELADO');
 
-    // Já cancelado -> 409 Conflict
+    // Já cancelado -> 409 Conflict e token omitido em serializeAppointment
     const afterCancelled = await request(app)
       .post(`/api/v1/appointments/confirm/${token}`)
       .send({ acao: AppointmentStatus.CONFIRMADO });
     expect(afterCancelled.status).toBe(409);
+
+    const listCancelled = await request(app)
+      .get(
+        `/api/v1/appointments?data_inicio=${futureStart.minus({ days: 1 }).toISO()}&data_fim=${futureEnd.plus({ days: 1 }).toISO()}`,
+      )
+      .set('Authorization', `Bearer ${admToken}`);
+    const serializedCancelled = (
+      listCancelled.body as Array<{ id: string; token_confirmacao: string | null }>
+    ).find((a) => a.id === apptId);
+    expect(serializedCancelled?.token_confirmacao).toBeNull();
 
     // Token inexistente ou inválido -> 404
     const notFound = await request(app)
       .post('/api/v1/appointments/confirm/00000000-0000-0000-0000-000000000000')
       .send({ acao: AppointmentStatus.CONFIRMADO });
     expect(notFound.status).toBe(404);
+
+    // Atendimento no passado -> 410 Gone e token omitido em serializeAppointment
+    const pastStart = DateTime.now().minus({ days: 2 }).startOf('hour').toUTC();
+    const pastEnd = pastStart.plus({ minutes: 30 });
+    const pastRes = await request(app)
+      .post('/api/v1/appointments')
+      .set('Authorization', `Bearer ${admToken}`)
+      .send({
+        paciente_id: pac1Id,
+        profissional_id: profId,
+        sala_id: room1Id,
+        servico_id: serviceId,
+        horario_inicio: pastStart.toISO(),
+        horario_fim: pastEnd.toISO(),
+      });
+    expect(pastRes.status).toBe(201);
+    expect(pastRes.body.token_confirmacao).toBeNull();
+    createdAppointmentIds.push(pastRes.body.id as string);
+
+    const dbPast = await prisma.agendamento.findUniqueOrThrow({
+      where: { id: pastRes.body.id as string },
+      select: { token_confirmacao: true },
+    });
+    const getPastToken = await request(app).get(
+      `/api/v1/appointments/confirm/${dbPast.token_confirmacao}`,
+    );
+    expect(getPastToken.status).toBe(410);
+
+    const postPastToken = await request(app)
+      .post(`/api/v1/appointments/confirm/${dbPast.token_confirmacao}`)
+      .send({ acao: AppointmentStatus.CONFIRMADO });
+    expect(postPastToken.status).toBe(410);
   });
 
   it('updates only the specific participant status when confirming/cancelling via participant token', async () => {
+    const futureStart = DateTime.now().plus({ days: 6 }).startOf('hour').toUTC();
+    const futureEnd = futureStart.plus({ minutes: 60 });
+
     const groupAppt = await request(app)
       .post('/api/v1/appointments')
       .set('Authorization', `Bearer ${admToken}`)
@@ -142,8 +188,8 @@ describe('Public confirmation via token without login (T3.6 / RN04)', () => {
         profissional_id: profId,
         sala_id: pilatesRoomId,
         servico_id: serviceId,
-        horario_inicio: '2026-12-19T14:00:00Z',
-        horario_fim: '2026-12-19T15:00:00Z',
+        horario_inicio: futureStart.toISO(),
+        horario_fim: futureEnd.toISO(),
       });
     expect(groupAppt.status).toBe(201);
     const apptId = groupAppt.body.id as string;

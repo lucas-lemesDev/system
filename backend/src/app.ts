@@ -1,9 +1,11 @@
+import cookieParser from 'cookie-parser';
 import cors from 'cors';
 import express, { NextFunction, Request, Response } from 'express';
 import helmet from 'helmet';
-import { ZodError } from 'zod';
+import { z, ZodError } from 'zod';
 import { env } from './config/env';
 import { AppError } from './errors/AppError';
+import { globalApiLimiter } from './middlewares/rateLimit';
 import { appointmentsRouter } from './routes/appointments.routes';
 import { authRouter } from './routes/auth.routes';
 import { fixedSchedulesRouter } from './routes/fixedSchedules.routes';
@@ -13,6 +15,7 @@ import { reportsRouter } from './routes/reports.routes';
 import { roomsRouter } from './routes/rooms.routes';
 import { servicesRouter } from './routes/services.routes';
 import { usersRouter } from './routes/users.routes';
+import { getClientIp, logAccess } from './services/auditService';
 
 export function createApp() {
   const app = express();
@@ -20,6 +23,8 @@ export function createApp() {
   const allowedOrigins = env.CORS_ORIGIN.split(',')
     .map((origin) => origin.trim().replace(/\/+$/, ''))
     .filter(Boolean);
+
+  app.set('trust proxy', env.TRUST_PROXY);
 
   app.use(
     helmet({
@@ -32,7 +37,10 @@ export function createApp() {
       credentials: true,
     }),
   );
-  app.use(express.json());
+  app.use(cookieParser());
+  app.use(express.json({ limit: '100kb' }));
+
+  app.use('/api/v1', globalApiLimiter);
 
   app.use('/api/v1/auth', authRouter);
   app.use('/api/v1/users', usersRouter);
@@ -48,8 +56,21 @@ export function createApp() {
     res.status(404).json({ message: 'Rota não encontrada' });
   });
 
-  app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+  app.use((err: unknown, req: Request, res: Response, _next: NextFunction) => {
     if (err instanceof AppError) {
+      if (err.statusCode === 403) {
+        void logAccess({
+          usuarioId: req.user?.id ?? null,
+          acao: 'FORBIDDEN_ACCESS',
+          recurso: req.originalUrl,
+          ip: getClientIp(req),
+          detalhes: {
+            method: req.method,
+            motivo: err.message,
+          },
+        }).catch(() => undefined);
+      }
+
       res.status(err.statusCode).json({
         message: err.message,
         ...(err.details !== undefined ? { details: err.details } : {}),
@@ -60,7 +81,7 @@ export function createApp() {
     if (err instanceof ZodError) {
       res.status(400).json({
         message: 'Dados de entrada inválidos',
-        details: err.flatten(),
+        details: z.flattenError(err),
       });
       return;
     }

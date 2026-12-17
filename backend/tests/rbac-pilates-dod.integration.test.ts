@@ -1,10 +1,11 @@
 import { AppointmentStatus, NotificationType, UserRole } from '@prisma/client';
 import bcrypt from 'bcryptjs';
+import { DateTime } from 'luxon';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { runSeed } from '../prisma/seed';
 import { createApp } from '../src/app';
 import { prisma } from '../src/lib/prisma';
+import { ensureTestAdmin, loginAs, loginAsAdmin } from './helpers/auth';
 
 describe('Integration: Full RBAC (401/403), Pilates 5-student cap, Option B & ADM notifications (T6.2)', () => {
   const app = createApp();
@@ -19,12 +20,8 @@ describe('Integration: Full RBAC (401/403), Pilates 5-student cap, Option B & AD
   const createdAppointmentIds: string[] = [];
 
   beforeAll(async () => {
-    await runSeed(prisma);
-    admToken = (
-      await request(app)
-        .post('/api/v1/auth/login')
-        .send({ email: 'admin@exemplo.com', senha: 'admin123' })
-    ).body.token as string;
+    await ensureTestAdmin(prisma);
+    admToken = (await loginAsAdmin(app)).token;
 
     pilatesRoomId = (await prisma.sala.findFirst({ where: { nome: 'Sala Pilates' } }))!.id;
 
@@ -44,11 +41,7 @@ describe('Integration: Full RBAC (401/403), Pilates 5-student cap, Option B & AD
     });
     profId = prof.id;
 
-    profToken = (
-      await request(app)
-        .post('/api/v1/auth/login')
-        .send({ email: profEmail, senha: 'senha123' })
-    ).body.token as string;
+    profToken = (await loginAs(app, profEmail, 'senha123')).token;
 
     for (let i = 1; i <= 6; i++) {
       const pacEmail = `pac${i}.t62.${stamp}@clinica.com`;
@@ -64,11 +57,7 @@ describe('Integration: Full RBAC (401/403), Pilates 5-student cap, Option B & AD
       });
       patientIds.push(pac.id);
       if (i === 1) {
-        patientToken = (
-          await request(app)
-            .post('/api/v1/auth/login')
-            .send({ email: pacEmail, senha: 'senha123' })
-        ).body.token as string;
+        patientToken = (await loginAs(app, pacEmail, 'senha123')).token;
       }
     }
 
@@ -150,8 +139,12 @@ describe('Integration: Full RBAC (401/403), Pilates 5-student cap, Option B & AD
     const fixedId = fixedRes.body[0].id as string;
     createdFixedIds.push(fixedId);
 
-    // 2027-01-15 é sexta-feira
-    const targetDate = '2027-01-15';
+    // Próxima sexta-feira futura (dia_semana = 5)
+    let friday = DateTime.now().setZone('America/Sao_Paulo').plus({ days: 7 });
+    while (friday.weekday !== 5) {
+      friday = friday.plus({ days: 1 });
+    }
+    const targetDate = friday.toISODate()!;
 
     // Verifica que aparece virtual na agenda
     const beforeList = await request(app)

@@ -39,72 +39,81 @@ const INITIAL_ROOMS: ReadonlyArray<{
 ];
 
 export async function runSeed(client: PrismaClient): Promise<SeedResult> {
-  for (const room of INITIAL_ROOMS) {
-    const existing = await client.sala.findFirst({
-      where: { nome: room.nome },
+  const existingRoomCount = await client.sala.count();
+  if (existingRoomCount === 0) {
+    await client.sala.createMany({
+      data: INITIAL_ROOMS.map((room) => ({
+        nome: room.nome,
+        descricao: room.descricao,
+        capacidade: room.capacidade,
+        ativa: true,
+      })),
     });
-
-    if (existing) {
-      await client.sala.update({
-        where: { id: existing.id },
-        data: {
-          descricao: room.descricao,
-          capacidade: room.capacidade,
-          ativa: true,
-        },
-      });
-    } else {
-      await client.sala.create({
-        data: {
-          nome: room.nome,
-          descricao: room.descricao,
-          capacidade: room.capacidade,
-          ativa: true,
-        },
-      });
-    }
   }
 
-  const adminName = process.env.SEED_ADMIN_NAME ?? 'Administrador';
-  const adminEmail = (process.env.SEED_ADMIN_EMAIL ?? 'admin@exemplo.com').trim().toLowerCase();
-  const adminPassword = process.env.SEED_ADMIN_PASSWORD ?? 'admin123';
-  const adminCpf = process.env.SEED_ADMIN_CPF ?? '000.000.000-00';
-
-  const senhaHash = await bcrypt.hash(adminPassword, 10);
+  const totalRooms = await client.sala.count();
 
   const existingAdmin = await client.usuario.findFirst({
-    where: {
-      OR: [{ email: adminEmail }, { cpf: adminCpf }],
-    },
+    where: { role: UserRole.ADM },
+    select: { id: true, email: true },
+    orderBy: { criado_em: 'asc' },
   });
 
   if (existingAdmin) {
-    await client.usuario.update({
-      where: { id: existingAdmin.id },
-      data: {
-        nome: adminName,
-        email: adminEmail,
-        cpf: adminCpf,
-        senha_hash: senhaHash,
-        role: UserRole.ADM,
-        ativo: true,
-      },
-    });
-  } else {
-    await client.usuario.create({
-      data: {
-        nome: adminName,
-        email: adminEmail,
-        cpf: adminCpf,
-        senha_hash: senhaHash,
-        role: UserRole.ADM,
-        ativo: true,
-      },
-    });
+    return {
+      salas: totalRooms,
+      adminEmail: existingAdmin.email ?? '',
+    };
   }
 
+  const isTest = process.env.NODE_ENV === 'test';
+  const isProd = process.env.NODE_ENV === 'production';
+
+  const adminName = (process.env.SEED_ADMIN_NAME ?? 'Administrador').trim() || 'Administrador';
+  const rawEmail = process.env.SEED_ADMIN_EMAIL?.trim().toLowerCase();
+  const rawPassword = process.env.SEED_ADMIN_PASSWORD;
+  const adminCpf = (process.env.SEED_ADMIN_CPF ?? '000.000.000-00').trim();
+
+  const adminEmail = rawEmail || (isTest ? 'admin.test@clinica.local' : '');
+  const adminPassword = rawPassword || (isTest ? 'TestAdmin#2026' : '');
+
+  if (!adminEmail || !adminPassword) {
+    throw new Error(
+      'Nenhum ADM encontrado. Defina SEED_ADMIN_EMAIL e SEED_ADMIN_PASSWORD para criar o administrador inicial.',
+    );
+  }
+
+  if (!isTest) {
+    if (adminEmail === 'admin@exemplo.com' || adminPassword === 'admin123') {
+      throw new Error(
+        'Credenciais padrão inseguras (admin@exemplo.com / admin123) não são permitidas no seed.',
+      );
+    }
+    const minLen = isProd ? 12 : 8;
+    if (adminPassword.length < minLen || Buffer.byteLength(adminPassword, 'utf8') > 72) {
+      throw new Error(
+        `SEED_ADMIN_PASSWORD deve ter entre ${minLen} caracteres e 72 bytes.`,
+      );
+    }
+  }
+
+  const parsedRounds = Number(process.env.BCRYPT_ROUNDS ?? (isTest ? 10 : 12));
+  const rounds = Number.isInteger(parsedRounds) && parsedRounds >= 4 ? parsedRounds : 12;
+  const senhaHash = await bcrypt.hash(adminPassword, rounds);
+
+  await client.usuario.create({
+    data: {
+      nome: adminName,
+      email: adminEmail,
+      cpf: adminCpf,
+      senha_hash: senhaHash,
+      role: UserRole.ADM,
+      ativo: true,
+    },
+  });
+
   return {
-    salas: INITIAL_ROOMS.length,
+    salas: totalRooms,
     adminEmail,
   };
 }

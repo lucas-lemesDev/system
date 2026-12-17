@@ -2,9 +2,9 @@ import { UserRole } from '@prisma/client';
 import bcrypt from 'bcryptjs';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { runSeed } from '../prisma/seed';
 import { createApp } from '../src/app';
 import { prisma } from '../src/lib/prisma';
+import { ensureTestAdmin, loginAs, loginAsAdmin } from './helpers/auth';
 
 describe('Fixed schedules & Pilates group enrollment (T3.4 & T3.5)', () => {
   const app = createApp();
@@ -19,12 +19,8 @@ describe('Fixed schedules & Pilates group enrollment (T3.4 & T3.5)', () => {
   const createdAppointmentIds: string[] = [];
 
   beforeAll(async () => {
-    await runSeed(prisma);
-    admToken = (
-      await request(app)
-        .post('/api/v1/auth/login')
-        .send({ email: 'admin@exemplo.com', senha: 'admin123' })
-    ).body.token as string;
+    await ensureTestAdmin(prisma);
+    admToken = (await loginAsAdmin(app)).token;
 
     const rooms = await prisma.sala.findMany();
     pilatesRoomId = rooms.find((r) => r.nome === 'Sala Pilates')!.id;
@@ -44,11 +40,7 @@ describe('Fixed schedules & Pilates group enrollment (T3.4 & T3.5)', () => {
     });
     profId = prof.id;
 
-    profToken = (
-      await request(app)
-        .post('/api/v1/auth/login')
-        .send({ email: profEmail, senha: 'senha123' })
-    ).body.token as string;
+    profToken = (await loginAs(app, profEmail, 'senha123')).token;
 
     for (let i = 1; i <= 6; i++) {
       const p = await prisma.usuario.create({

@@ -1,6 +1,5 @@
 import crypto from 'node:crypto';
 import { Prisma, UserRole } from '@prisma/client';
-import bcrypt from 'bcryptjs';
 import { NextFunction, Request, Response, Router } from 'express';
 import { z } from 'zod';
 import { AppError } from '../errors/AppError';
@@ -8,94 +7,87 @@ import { prisma } from '../lib/prisma';
 import { authenticateJwt } from '../middlewares/auth';
 import { requireRoles } from '../middlewares/rbac';
 import { validateBody } from '../middlewares/validate';
-import { getClientIp, logAccess } from '../services/auditService';
+import { buildAuditDiff, getClientIp, logAccess } from '../services/auditService';
+import { serializeUser, userSelect, validateServiceIds } from '../services/userSerializer';
+import { hashPassword, passwordSchema } from '../utils/password';
 import { isPrismaUniqueError } from '../utils/prismaErrors';
 
 const uuidParamSchema = z.string().uuid('ID inválido');
 
+function emptyStringToNull(value: unknown): unknown {
+  if (typeof value === 'string' && value.trim() === '') {
+    return null;
+  }
+  return value;
+}
+
+const optionalEmailSchema = z.preprocess(
+  emptyStringToNull,
+  z.string().trim().email('E-mail inválido').max(150).nullable().optional(),
+);
+
+const optionalCpfSchema = z.preprocess(
+  emptyStringToNull,
+  z.string().trim().min(11, 'CPF inválido').max(14).nullable().optional(),
+);
+
+const optionalPhoneSchema = z.preprocess(
+  emptyStringToNull,
+  z.string().trim().max(20).nullable().optional(),
+);
+
+const optionalSpecialtySchema = z.preprocess(
+  emptyStringToNull,
+  z.string().trim().max(100).nullable().optional(),
+);
+
 const createUserSchema = z.object({
   nome: z.string().trim().min(2, 'Nome é obrigatório').max(100),
-  email: z.string().trim().email('E-mail inválido').max(150),
-  senha: z.string().min(6, 'Senha deve ter pelo menos 6 caracteres').optional(),
-  cpf: z.string().trim().min(11, 'CPF inválido').max(14),
-  telefone: z.string().trim().max(20).nullish(),
-  especialidade: z.string().trim().max(100).nullish(),
-  role: z.nativeEnum(UserRole).default(UserRole.PACIENTE),
+  email: optionalEmailSchema,
+  senha: passwordSchema.optional(),
+  cpf: optionalCpfSchema,
+  telefone: optionalPhoneSchema,
+  especialidade: optionalSpecialtySchema,
+  role: z.enum(UserRole).default(UserRole.PACIENTE),
   ativo: z.boolean().optional(),
-  servico_ids: z.array(z.string().uuid()).optional(),
+  servico_ids: z.array(z.string().uuid('ID de serviço inválido')).max(50).optional(),
 });
 
 const updateUserSchema = z.object({
-  nome: z.string().trim().min(2).max(100).optional(),
-  email: z.string().trim().email().max(150).optional(),
-  senha: z.string().min(6).optional(),
-  cpf: z.string().trim().min(11).max(14).optional(),
-  telefone: z.string().trim().max(20).nullish(),
-  especialidade: z.string().trim().max(100).nullish(),
-  role: z.nativeEnum(UserRole).optional(),
+  nome: z.string().trim().min(2, 'Nome é obrigatório').max(100).optional(),
+  email: optionalEmailSchema,
+  senha: passwordSchema.optional(),
+  cpf: optionalCpfSchema,
+  telefone: optionalPhoneSchema,
+  especialidade: optionalSpecialtySchema,
+  role: z.enum(UserRole).optional(),
   ativo: z.boolean().optional(),
-  servico_ids: z.array(z.string().uuid()).optional(),
+  servico_ids: z.array(z.string().uuid('ID de serviço inválido')).max(50).optional(),
 });
 
-const userSelect = {
-  id: true,
-  nome: true,
-  email: true,
-  cpf: true,
-  telefone: true,
-  especialidade: true,
-  role: true,
-  ativo: true,
-  criado_em: true,
-  atualizado_em: true,
-  servicos_vinculados: {
-    select: {
-      servico: {
-        select: {
-          id: true,
-          nome: true,
-          duracao_minutos: true,
-          preco_padrao: true,
-          ativo: true,
-        },
-      },
-    },
-  },
-} satisfies Prisma.UsuarioSelect;
+function parsePagination(req: Request, defaultLimit = 200, maxLimit = 500) {
+  const rawLimit = typeof req.query.limit === 'string' ? Number(req.query.limit) : defaultLimit;
+  const rawPage = typeof req.query.page === 'string' ? Number(req.query.page) : undefined;
+  const rawOffset = typeof req.query.offset === 'string' ? Number(req.query.offset) : undefined;
 
-type SelectedUser = Prisma.UsuarioGetPayload<{ select: typeof userSelect }>;
-
-function serializeUser(user: SelectedUser) {
-  const { servicos_vinculados, ...rest } = user;
-  const servicos = servicos_vinculados.map((link) => ({
-    id: link.servico.id,
-    nome: link.servico.nome,
-    duracao_minutos: link.servico.duracao_minutos,
-    preco_padrao: Number(link.servico.preco_padrao),
-    ativo: link.servico.ativo,
-  }));
-
-  return {
-    ...rest,
-    servico_ids: servicos.map((s) => s.id),
-    servicos,
-  };
-}
-
-async function validateServiceIds(tx: Prisma.TransactionClient, servicoIds: string[]) {
-  const uniqueIds = [...new Set(servicoIds)];
-  if (uniqueIds.length === 0) return uniqueIds;
-
-  const found = await tx.servico.findMany({
-    where: { id: { in: uniqueIds } },
-    select: { id: true },
-  });
-
-  if (found.length !== uniqueIds.length) {
-    throw new AppError(400, 'Um ou mais serviços informados não existem');
+  if (!Number.isInteger(rawLimit) || rawLimit < 1 || rawLimit > maxLimit) {
+    throw new AppError(400, `Parâmetro limit deve estar entre 1 e ${maxLimit}`);
   }
 
-  return uniqueIds;
+  let offset = 0;
+  if (rawOffset !== undefined) {
+    if (!Number.isInteger(rawOffset) || rawOffset < 0) {
+      throw new AppError(400, 'Parâmetro offset inválido');
+    }
+    offset = rawOffset;
+  } else if (rawPage !== undefined) {
+    if (!Number.isInteger(rawPage) || rawPage < 1) {
+      throw new AppError(400, 'Parâmetro page inválido');
+    }
+    offset = (rawPage - 1) * rawLimit;
+  }
+
+  return { limit: rawLimit, offset };
 }
 
 export const usersRouter = Router();
@@ -110,38 +102,56 @@ usersRouter.post(
     try {
       const actor = req.user!;
       const body = req.body as z.infer<typeof createUserSchema>;
-      const normalizedEmail = body.email.toLowerCase();
+      const normalizedEmail = body.email ? body.email.toLowerCase() : null;
+      const normalizedCpf = body.cpf ?? null;
+      const normalizedTelefone = body.telefone ?? null;
 
       if (actor.role === UserRole.PROFISSIONAL && body.role !== UserRole.PACIENTE) {
         throw new AppError(403, 'Profissionais só podem cadastrar pacientes');
       }
 
-      if (body.role !== UserRole.PACIENTE && !body.senha) {
-        throw new AppError(400, 'Senha é obrigatória para ADM e PROFISSIONAL');
+      if (body.role === UserRole.PACIENTE) {
+        if (!normalizedTelefone || normalizedTelefone.length < 8) {
+          throw new AppError(400, 'Telefone é obrigatório para pacientes');
+        }
+      } else {
+        if (!normalizedEmail) {
+          throw new AppError(400, 'E-mail é obrigatório para ADM e PROFISSIONAL');
+        }
+        if (!normalizedCpf) {
+          throw new AppError(400, 'CPF é obrigatório para ADM e PROFISSIONAL');
+        }
+        if (!body.senha) {
+          throw new AppError(400, 'Senha é obrigatória para ADM e PROFISSIONAL');
+        }
       }
 
       if (body.servico_ids && body.servico_ids.length > 0 && actor.role !== UserRole.ADM) {
         throw new AppError(403, 'Apenas administradores podem vincular serviços na criação');
       }
 
-      const existingByEmail = await prisma.usuario.findUnique({
-        where: { email: normalizedEmail },
-        select: { id: true },
-      });
-      if (existingByEmail) {
-        throw new AppError(409, 'Erro: E-mail já cadastrado');
+      if (normalizedEmail) {
+        const existingByEmail = await prisma.usuario.findUnique({
+          where: { email: normalizedEmail },
+          select: { id: true },
+        });
+        if (existingByEmail) {
+          throw new AppError(409, 'Erro: E-mail já cadastrado');
+        }
       }
 
-      const existingByCpf = await prisma.usuario.findUnique({
-        where: { cpf: body.cpf },
-        select: { id: true },
-      });
-      if (existingByCpf) {
-        throw new AppError(409, 'Erro: CPF já cadastrado');
+      if (normalizedCpf) {
+        const existingByCpf = await prisma.usuario.findUnique({
+          where: { cpf: normalizedCpf },
+          select: { id: true },
+        });
+        if (existingByCpf) {
+          throw new AppError(409, 'Erro: CPF já cadastrado');
+        }
       }
 
       const rawPassword = body.senha ?? crypto.randomBytes(24).toString('hex');
-      const senhaHash = await bcrypt.hash(rawPassword, 10);
+      const senhaHash = await hashPassword(rawPassword);
 
       const created = await prisma.$transaction(async (tx) => {
         const validServiceIds = body.servico_ids
@@ -153,8 +163,8 @@ usersRouter.post(
             nome: body.nome,
             email: normalizedEmail,
             senha_hash: senhaHash,
-            cpf: body.cpf,
-            telefone: body.telefone ?? null,
+            cpf: normalizedCpf,
+            telefone: normalizedTelefone,
             especialidade: body.especialidade ?? null,
             role: body.role,
             ativo: actor.role === UserRole.ADM && body.ativo !== undefined ? body.ativo : true,
@@ -177,6 +187,13 @@ usersRouter.post(
             acao: 'CREATE_USER',
             recurso: `/api/v1/users/${user.id}`,
             ip: getClientIp(req),
+            detalhes: {
+              alvo_id: user.id,
+              alvo_role: user.role,
+              nome: user.nome,
+              email: user.email,
+              telefone: user.telefone,
+            },
           },
           tx,
         );
@@ -203,11 +220,13 @@ usersRouter.get(
       const actor = req.user!;
       const roleQuery = typeof req.query.role === 'string' ? req.query.role : undefined;
       const ativoQuery = typeof req.query.ativo === 'string' ? req.query.ativo : undefined;
-      const searchQuery = typeof req.query.search === 'string' ? req.query.search.trim() : undefined;
+      const searchQuery =
+        typeof req.query.search === 'string' ? req.query.search.trim().slice(0, 100) : undefined;
+      const { limit, offset } = parsePagination(req, 200, 500);
 
       let parsedRole: UserRole | undefined;
       if (roleQuery !== undefined) {
-        const result = z.nativeEnum(UserRole).safeParse(roleQuery);
+        const result = z.enum(UserRole).safeParse(roleQuery);
         if (!result.success) {
           throw new AppError(400, 'Parâmetro role inválido');
         }
@@ -239,16 +258,22 @@ usersRouter.get(
                 { nome: { contains: searchQuery, mode: 'insensitive' } },
                 { email: { contains: searchQuery, mode: 'insensitive' } },
                 { cpf: { contains: searchQuery, mode: 'insensitive' } },
+                { telefone: { contains: searchQuery, mode: 'insensitive' } },
               ],
             }
           : {}),
       };
 
-      const users = await prisma.usuario.findMany({
-        where,
-        select: userSelect,
-        orderBy: { nome: 'asc' },
-      });
+      const [total, users] = await Promise.all([
+        prisma.usuario.count({ where }),
+        prisma.usuario.findMany({
+          where,
+          select: userSelect,
+          orderBy: { nome: 'asc' },
+          take: limit,
+          skip: offset,
+        }),
+      ]);
 
       await logAccess({
         usuarioId: actor.id,
@@ -257,6 +282,9 @@ usersRouter.get(
         ip: getClientIp(req),
       });
 
+      res.setHeader('X-Total-Count', String(total));
+      res.setHeader('X-Limit', String(limit));
+      res.setHeader('X-Offset', String(offset));
       res.status(200).json(users.map(serializeUser));
     } catch (err) {
       next(err);
@@ -278,10 +306,6 @@ usersRouter.patch(
       const targetId = idParse.data;
       const body = req.body as z.infer<typeof updateUserSchema>;
 
-      if (actor.role !== UserRole.ADM && actor.id !== targetId) {
-        throw new AppError(403, 'Você não tem permissão para editar outro usuário');
-      }
-
       const target = await prisma.usuario.findUnique({
         where: { id: targetId },
         select: userSelect,
@@ -292,18 +316,77 @@ usersRouter.patch(
       }
 
       if (actor.role !== UserRole.ADM) {
+        const isSelf = actor.id === targetId;
+        const profEditingPatient =
+          actor.role === UserRole.PROFISSIONAL && target.role === UserRole.PACIENTE;
+
+        if (!isSelf && !profEditingPatient) {
+          throw new AppError(403, 'Você não tem permissão para editar este usuário');
+        }
+
         if (body.role !== undefined && body.role !== target.role) {
           throw new AppError(403, 'Apenas administradores podem alterar o perfil do usuário');
         }
         if (body.ativo !== undefined && body.ativo !== target.ativo) {
           throw new AppError(403, 'Apenas administradores podem ativar ou desativar usuários');
         }
-        if (body.servico_ids !== undefined && actor.role !== UserRole.PROFISSIONAL) {
-          throw new AppError(403, 'Apenas profissionais ou administradores podem vincular serviços');
+
+        if (profEditingPatient && !isSelf) {
+          if (
+            body.senha !== undefined ||
+            body.especialidade !== undefined ||
+            body.servico_ids !== undefined
+          ) {
+            throw new AppError(
+              403,
+              'Profissionais só podem editar dados cadastrais básicos de pacientes',
+            );
+          }
+        } else if (isSelf) {
+          if (body.cpf !== undefined && body.cpf !== target.cpf) {
+            throw new AppError(403, 'Apenas administradores podem alterar o CPF');
+          }
+          if (body.email !== undefined && (body.email?.toLowerCase() ?? null) !== target.email) {
+            throw new AppError(
+              403,
+              'Para alterar seu e-mail, utilize Meu Perfil com código de verificação',
+            );
+          }
+          if (body.senha !== undefined) {
+            throw new AppError(
+              403,
+              'Para alterar sua senha, utilize Meu Perfil com código de verificação',
+            );
+          }
+          if (body.servico_ids !== undefined && actor.role !== UserRole.PROFISSIONAL) {
+            throw new AppError(403, 'Apenas profissionais ou administradores podem vincular serviços');
+          }
         }
       }
 
-      const normalizedEmail = body.email ? body.email.toLowerCase() : undefined;
+      const normalizedEmail =
+        body.email === undefined ? undefined : body.email === null ? null : body.email.toLowerCase();
+      const normalizedCpf = body.cpf === undefined ? undefined : body.cpf;
+
+      const nextRole = actor.role === UserRole.ADM && body.role !== undefined ? body.role : target.role;
+      const nextAtivo =
+        actor.role === UserRole.ADM && body.ativo !== undefined ? body.ativo : target.ativo;
+      const nextEmail = normalizedEmail !== undefined ? normalizedEmail : target.email;
+      const nextCpf = normalizedCpf !== undefined ? normalizedCpf : target.cpf;
+      const nextTelefone = body.telefone !== undefined ? body.telefone : target.telefone;
+
+      if (nextRole === UserRole.PACIENTE) {
+        if (!nextTelefone || nextTelefone.trim().length < 8) {
+          throw new AppError(400, 'Telefone é obrigatório para pacientes');
+        }
+      } else {
+        if (!nextEmail) {
+          throw new AppError(400, 'E-mail é obrigatório para ADM e PROFISSIONAL');
+        }
+        if (!nextCpf) {
+          throw new AppError(400, 'CPF é obrigatório para ADM e PROFISSIONAL');
+        }
+      }
 
       if (normalizedEmail && normalizedEmail !== target.email) {
         const duplicateEmail = await prisma.usuario.findFirst({
@@ -315,9 +398,9 @@ usersRouter.patch(
         }
       }
 
-      if (body.cpf && body.cpf !== target.cpf) {
+      if (normalizedCpf && normalizedCpf !== target.cpf) {
         const duplicateCpf = await prisma.usuario.findFirst({
-          where: { cpf: body.cpf, id: { not: targetId } },
+          where: { cpf: normalizedCpf, id: { not: targetId } },
           select: { id: true },
         });
         if (duplicateCpf) {
@@ -325,9 +408,34 @@ usersRouter.patch(
         }
       }
 
-      const senhaHash = body.senha ? await bcrypt.hash(body.senha, 10) : undefined;
+      const senhaHash = body.senha ? await hashPassword(body.senha) : undefined;
+      const shouldIncrementTokenVersion =
+        senhaHash !== undefined || nextRole !== target.role || nextAtivo === false;
 
       const updated = await prisma.$transaction(async (tx) => {
+        if (
+          target.role === UserRole.ADM &&
+          target.ativo &&
+          (nextRole !== UserRole.ADM || !nextAtivo)
+        ) {
+          await tx.$queryRaw`
+            SELECT id FROM usuarios WHERE role = 'ADM' AND ativo = true FOR UPDATE
+          `;
+          const remainingActiveAdmins = await tx.usuario.count({
+            where: {
+              role: UserRole.ADM,
+              ativo: true,
+              id: { not: targetId },
+            },
+          });
+          if (remainingActiveAdmins === 0) {
+            throw new AppError(
+              409,
+              'Não é possível desativar ou remover o último administrador ativo do sistema',
+            );
+          }
+        }
+
         if (body.servico_ids !== undefined) {
           const validServiceIds = await validateServiceIds(tx, body.servico_ids);
           await tx.profissionalServico.deleteMany({
@@ -349,16 +457,39 @@ usersRouter.patch(
             ...(body.nome !== undefined ? { nome: body.nome } : {}),
             ...(normalizedEmail !== undefined ? { email: normalizedEmail } : {}),
             ...(senhaHash !== undefined ? { senha_hash: senhaHash } : {}),
-            ...(body.cpf !== undefined ? { cpf: body.cpf } : {}),
+            ...(normalizedCpf !== undefined ? { cpf: normalizedCpf } : {}),
             ...(body.telefone !== undefined ? { telefone: body.telefone } : {}),
             ...(body.especialidade !== undefined ? { especialidade: body.especialidade } : {}),
             ...(actor.role === UserRole.ADM && body.role !== undefined ? { role: body.role } : {}),
             ...(actor.role === UserRole.ADM && body.ativo !== undefined
               ? { ativo: body.ativo }
               : {}),
+            ...(shouldIncrementTokenVersion ? { token_version: { increment: 1 } } : {}),
           },
           select: userSelect,
         });
+
+        const diff = buildAuditDiff(
+          {
+            nome: target.nome,
+            email: target.email,
+            cpf: target.cpf,
+            telefone: target.telefone,
+            especialidade: target.especialidade,
+            role: target.role,
+            ativo: target.ativo,
+          },
+          {
+            nome: user.nome,
+            email: user.email,
+            cpf: user.cpf,
+            telefone: user.telefone,
+            especialidade: user.especialidade,
+            role: user.role,
+            ativo: user.ativo,
+          },
+          ['nome', 'email', 'cpf', 'telefone', 'especialidade', 'role', 'ativo'],
+        );
 
         await logAccess(
           {
@@ -366,6 +497,13 @@ usersRouter.patch(
             acao: 'UPDATE_USER',
             recurso: `/api/v1/users/${targetId}`,
             ip: getClientIp(req),
+            detalhes: {
+              alvo_id: targetId,
+              alvo_role: user.role,
+              ...diff,
+              ...(senhaHash ? { senha_alterada: true } : {}),
+              ...(body.servico_ids !== undefined ? { servico_ids_alterados: true } : {}),
+            },
           },
           tx,
         );

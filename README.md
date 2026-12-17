@@ -10,7 +10,7 @@ Sistema completo de gestão para clínica de pequeno porte (4 salas: 2 individua
 
 ## Configuração e Execução Local
 
-1. Copie `.env.example` para `.env` (e `backend/.env` para execução local do Prisma):
+1. Copie `.env.example` para `.env` e preencha segredos fortes (`JWT_SECRET`, `OTP_HMAC_SECRET`, `SEED_ADMIN_EMAIL`, `SEED_ADMIN_PASSWORD`, `RESEND_API_KEY`):
    ```bash
    cp .env.example .env
    ```
@@ -18,7 +18,7 @@ Sistema completo de gestão para clínica de pequeno porte (4 salas: 2 individua
    ```bash
    docker-compose up -d db
    ```
-3. Instale dependências, aplique migrations e execute o seed inicial (`4 salas` + ADM `admin@exemplo.com` / `admin123`):
+3. Instale dependências, aplique migrations e execute o seed inicial (`4 salas` + ADM definido em `SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD` caso ainda não exista ADM):
    ```bash
    cd backend
    npm install
@@ -26,7 +26,7 @@ Sistema completo de gestão para clínica de pequeno porte (4 salas: 2 individua
    npx prisma db seed
    npm run dev
    ```
-4. Em outro terminal, inicie o frontend Vite:
+4. Em outro terminal, inicie o frontend Vite (o proxy `/api` encaminha automaticamente para `http://localhost:3001`):
    ```bash
    cd frontend
    npm install
