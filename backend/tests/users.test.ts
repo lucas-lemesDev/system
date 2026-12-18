@@ -1,9 +1,15 @@
 import { UserRole } from '@prisma/client';
+import bcrypt from 'bcryptjs';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app';
 import { prisma } from '../src/lib/prisma';
-import { ensureTestAdmin, loginAs, loginAsAdmin } from './helpers/auth';
+import {
+  ensureTestAdmin,
+  extractSessionCookieAndToken,
+  loginAs,
+  loginAsAdmin,
+} from './helpers/auth';
 
 describe('Users CRUD, RN03, simplified patients, ADM promotion & audit (T2.3, F3, F4, 6B)', () => {
   const app = createApp();
@@ -290,5 +296,72 @@ describe('Users CRUD, RN03, simplified patients, ADM promotion & audit (T2.3, F3
         .send({ role: UserRole.PROFISSIONAL });
       expect(demoteLast.status).toBe(409);
     }
+  });
+
+  it('supports legacy patients with null phone on deactivation, blocks PACIENTE self-especialidade, and refreshes ADM self cookie on password/email change', async () => {
+    const hash = await bcrypt.hash('SenhaLegada#1', 8);
+    const legacyEmail = `legacy.pac.${Date.now()}@clinica.com`;
+    const legacyPac = await prisma.usuario.create({
+      data: {
+        nome: 'Paciente Legado Sem Telefone',
+        email: legacyEmail,
+        cpf: `666.${String(Date.now()).slice(-6)}-66`,
+        telefone: null,
+        senha_hash: hash,
+        role: UserRole.PACIENTE,
+        ativo: true,
+      },
+    });
+    createdUserIds.push(legacyPac.id);
+
+    // PACIENTE cannot set especialidade on self
+    const { token: legacyToken } = await loginAs(app, legacyEmail, 'SenhaLegada#1');
+    const pacSetSpec = await request(app)
+      .patch(`/api/v1/users/${legacyPac.id}`)
+      .set('Authorization', `Bearer ${legacyToken}`)
+      .send({ especialidade: 'Pilates' });
+    expect(pacSetSpec.status).toBe(403);
+
+    // ADM can deactivate legacy patient even with telefone = null
+    const deactivateLegacy = await request(app)
+      .patch(`/api/v1/users/${legacyPac.id}`)
+      .set('Authorization', `Bearer ${admToken}`)
+      .send({ ativo: false });
+    expect(deactivateLegacy.status).toBe(200);
+    expect(deactivateLegacy.body.ativo).toBe(false);
+
+    // ADM editing own password/email rotates token_version and reissues session cookie
+    const tempAdmEmail = `adm.self.${Date.now()}@clinica.com`;
+    const tempAdm = await prisma.usuario.create({
+      data: {
+        nome: 'ADM AutoEdicao',
+        email: tempAdmEmail,
+        cpf: `677.${String(Date.now()).slice(-6)}-77`,
+        senha_hash: hash,
+        role: UserRole.ADM,
+        ativo: true,
+      },
+    });
+    createdUserIds.push(tempAdm.id);
+
+    const { cookie: oldCookie, token: oldToken } = await loginAs(app, tempAdmEmail, 'SenhaLegada#1');
+    const selfUpdate = await request(app)
+      .patch(`/api/v1/users/${tempAdm.id}`)
+      .set('Cookie', oldCookie)
+      .set('Origin', 'http://localhost:5173')
+      .set('X-Requested-With', 'XMLHttpRequest')
+      .send({ email: `adm.self.new.${Date.now()}@clinica.com` });
+    expect(selfUpdate.status).toBe(200);
+
+    const { cookie: newCookie } = extractSessionCookieAndToken(selfUpdate);
+    expect(newCookie).not.toBe(oldCookie);
+
+    const oldCheck = await request(app)
+      .get('/api/v1/auth/me')
+      .set('Authorization', `Bearer ${oldToken}`);
+    expect(oldCheck.status).toBe(401);
+
+    const newCheck = await request(app).get('/api/v1/auth/me').set('Cookie', newCookie);
+    expect(newCheck.status).toBe(200);
   });
 });

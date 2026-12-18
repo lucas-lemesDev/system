@@ -11,15 +11,10 @@ RUN npm ci
 COPY . .
 RUN npm run build
 
-FROM node:22-alpine AS runner
+FROM nginxinc/nginx-unprivileged:1.27-alpine AS runner
 
-WORKDIR /app
-ENV NODE_ENV=production
-
-RUN npm install -g serve
-COPY --from=builder --chown=node:node /app/dist ./dist
-
-USER node
+COPY --chown=nginx:nginx nginx.conf /etc/nginx/conf.d/default.conf
+COPY --from=builder --chown=nginx:nginx /app/dist /usr/share/nginx/html
 
 EXPOSE 5173
-CMD ["serve", "-s", "dist", "-l", "5173"]
+CMD ["nginx", "-g", "daemon off;"]

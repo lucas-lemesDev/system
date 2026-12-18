@@ -72,7 +72,7 @@ export async function runSeed(client: PrismaClient): Promise<SeedResult> {
   const adminName = (process.env.SEED_ADMIN_NAME ?? 'Administrador').trim() || 'Administrador';
   const rawEmail = process.env.SEED_ADMIN_EMAIL?.trim().toLowerCase();
   const rawPassword = process.env.SEED_ADMIN_PASSWORD;
-  const adminCpf = (process.env.SEED_ADMIN_CPF ?? '000.000.000-00').trim();
+  const adminCpf = process.env.SEED_ADMIN_CPF?.trim() || '000.000.000-00';
 
   const adminEmail = rawEmail || (isTest ? 'admin.test@clinica.local' : '');
   const adminPassword = rawPassword || (isTest ? 'TestAdmin#2026' : '');

@@ -68,4 +68,38 @@ describe('App routing & auth shell (T5.1 / T7.3 / SEC03)', () => {
       ).toBeNull();
     });
   });
+
+  it('redirects authenticated PACIENTE visiting / directly to /perfil without Access Denied screen', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes('/auth/me')) {
+        return new Response(
+          JSON.stringify({
+            id: 'pac1',
+            nome: 'Maria Paciente',
+            email: 'maria@clinica.com',
+            cpf: null,
+            telefone: '11999998888',
+            especialidade: null,
+            role: 'PACIENTE',
+            ativo: true,
+            criado_em: '2026-11-26T00:00:00Z',
+            atualizado_em: '2026-11-26T00:00:00Z',
+            servico_ids: [],
+            servicos: [],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response(JSON.stringify([]), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+
+    window.history.pushState({}, '', '/');
+    render(<App />);
+    expect(await screen.findByDisplayValue('Maria Paciente')).toBeInTheDocument();
+    expect(screen.queryByText('Acesso negado')).not.toBeInTheDocument();
+  });
 });

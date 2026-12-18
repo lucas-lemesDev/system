@@ -57,7 +57,10 @@ function assertCsrfProtection(req: Request): void {
     return;
   }
 
-  const rawHost = req.get('x-forwarded-host') || req.get('host');
+  const trustProxyEnabled = Boolean(req.app.get('trust proxy'));
+  const rawHost = trustProxyEnabled
+    ? req.get('x-forwarded-host') || req.get('host')
+    : req.get('host');
   if (rawHost) {
     const firstHost = rawHost.split(',')[0]?.trim();
     if (

@@ -7,6 +7,7 @@ import { authenticateJwt } from '../middlewares/auth';
 import { requireRoles } from '../middlewares/rbac';
 import { validateBody } from '../middlewares/validate';
 import { buildAuditDiff, getClientIp, logAccess } from '../services/auditService';
+import { isPrismaForeignKeyError } from '../utils/prismaErrors';
 
 const uuidParamSchema = z.string().uuid('ID de sala inválido');
 
@@ -225,6 +226,15 @@ roomsRouter.delete(
 
       res.status(200).json({ message: 'Sala excluída com sucesso', id: roomId });
     } catch (err) {
+      if (isPrismaForeignKeyError(err)) {
+        next(
+          new AppError(
+            409,
+            'Esta sala possui agendamentos ou horários fixos vinculados. Desative-a em vez de excluir para preservar o histórico.',
+          ),
+        );
+        return;
+      }
       next(err);
     }
   },

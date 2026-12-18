@@ -80,4 +80,29 @@ describe('Database seed (T1.3 & F2/F7)', () => {
       else process.env.SEED_ADMIN_PASSWORD = prevPassword;
     }
   });
+
+  it('falls back to default CPF when SEED_ADMIN_CPF is empty string', async () => {
+    const prevCpf = process.env.SEED_ADMIN_CPF;
+    let capturedCpf: string | undefined;
+
+    const fakeClient = {
+      sala: { count: async () => 4, createMany: async () => ({ count: 0 }) },
+      usuario: {
+        findFirst: async () => null,
+        create: async (args: { data: { cpf: string } }) => {
+          capturedCpf = args.data.cpf;
+          return {};
+        },
+      },
+    } as unknown as typeof prisma;
+
+    process.env.SEED_ADMIN_CPF = '';
+    try {
+      await runSeed(fakeClient);
+      expect(capturedCpf).toBe('000.000.000-00');
+    } finally {
+      if (prevCpf === undefined) delete process.env.SEED_ADMIN_CPF;
+      else process.env.SEED_ADMIN_CPF = prevCpf;
+    }
+  });
 });

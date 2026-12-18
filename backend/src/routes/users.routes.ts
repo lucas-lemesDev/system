@@ -9,6 +9,7 @@ import { requireRoles } from '../middlewares/rbac';
 import { validateBody } from '../middlewares/validate';
 import { buildAuditDiff, getClientIp, logAccess } from '../services/auditService';
 import { serializeUser, userSelect, validateServiceIds } from '../services/userSerializer';
+import { setSessionCookie, signAccessToken } from '../utils/authCookie';
 import { hashPassword, passwordSchema } from '../utils/password';
 import { isPrismaUniqueError } from '../utils/prismaErrors';
 
@@ -361,6 +362,9 @@ usersRouter.patch(
           if (body.servico_ids !== undefined && actor.role !== UserRole.PROFISSIONAL) {
             throw new AppError(403, 'Apenas profissionais ou administradores podem vincular serviços');
           }
+          if (body.especialidade !== undefined && actor.role !== UserRole.PROFISSIONAL) {
+            throw new AppError(403, 'Apenas profissionais ou administradores podem alterar especialidade');
+          }
         }
       }
 
@@ -376,7 +380,9 @@ usersRouter.patch(
       const nextTelefone = body.telefone !== undefined ? body.telefone : target.telefone;
 
       if (nextRole === UserRole.PACIENTE) {
-        if (!nextTelefone || nextTelefone.trim().length < 8) {
+        const mustValidatePhone =
+          body.telefone !== undefined || target.role !== UserRole.PACIENTE;
+        if (mustValidatePhone && (!nextTelefone || nextTelefone.trim().length < 8)) {
           throw new AppError(400, 'Telefone é obrigatório para pacientes');
         }
       } else {
@@ -409,8 +415,9 @@ usersRouter.patch(
       }
 
       const senhaHash = body.senha ? await hashPassword(body.senha) : undefined;
+      const emailChanged = normalizedEmail !== undefined && normalizedEmail !== target.email;
       const shouldIncrementTokenVersion =
-        senhaHash !== undefined || nextRole !== target.role || nextAtivo === false;
+        senhaHash !== undefined || emailChanged || nextRole !== target.role || nextAtivo === false;
 
       const updated = await prisma.$transaction(async (tx) => {
         if (
@@ -466,7 +473,10 @@ usersRouter.patch(
               : {}),
             ...(shouldIncrementTokenVersion ? { token_version: { increment: 1 } } : {}),
           },
-          select: userSelect,
+          select: {
+            ...userSelect,
+            token_version: true,
+          },
         });
 
         const diff = buildAuditDiff(
@@ -511,7 +521,18 @@ usersRouter.patch(
         return user;
       });
 
-      res.status(200).json(serializeUser(updated));
+      if (shouldIncrementTokenVersion && actor.id === targetId && updated.ativo) {
+        const refreshedToken = signAccessToken({
+          id: updated.id,
+          role: updated.role,
+          email: updated.email,
+          token_version: updated.token_version,
+        });
+        setSessionCookie(req, res, refreshedToken);
+      }
+
+      const { token_version: _tv, ...publicUser } = updated;
+      res.status(200).json(serializeUser(publicUser));
     } catch (err) {
       if (isPrismaUniqueError(err)) {
         next(new AppError(409, 'Erro: E-mail ou CPF já cadastrado'));

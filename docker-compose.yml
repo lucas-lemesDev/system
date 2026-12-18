@@ -19,6 +19,22 @@ services:
     networks:
       - sistema_barbara_net
 
+  migrate:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+      target: build
+    container_name: sistema_barbara_migrate
+    restart: "no"
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-barbara_user}:${POSTGRES_PASSWORD:-barbara_secret}@db:5432/${POSTGRES_DB:-sistema_barbara}?schema=public
+    command: ["npx", "prisma", "migrate", "deploy"]
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - sistema_barbara_net
+
   backend:
     build:
       context: ./backend
@@ -33,7 +49,7 @@ services:
       JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-8h}
       CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:5173}
       CLINIC_TIMEZONE: ${CLINIC_TIMEZONE:-America/Sao_Paulo}
-      TRUST_PROXY: ${TRUST_PROXY:-false}
+      TRUST_PROXY: ${TRUST_PROXY:-1}
       BCRYPT_ROUNDS: ${BCRYPT_ROUNDS:-12}
       ENABLE_SSE: ${ENABLE_SSE:-true}
       COOKIE_NAME: ${COOKIE_NAME:-barbara_session}
@@ -50,6 +66,8 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     networks:
       - sistema_barbara_net
 

@@ -13,8 +13,18 @@ import { ProfilePage } from './pages/ProfilePage';
 import { RegistrationsPage } from './pages/RegistrationsPage';
 
 function FallbackRedirect() {
-  const { user } = useAuth();
-  if (user?.role === 'PACIENTE') {
+  const { user, loading } = useAuth();
+  if (loading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-slate-50 text-sm text-slate-500">
+        Verificando sessão...
+      </div>
+    );
+  }
+  if (!user) {
+    return <Navigate to="/login" replace />;
+  }
+  if (user.role === 'PACIENTE') {
     return <Navigate to="/perfil" replace />;
   }
   return <Navigate to="/agenda" replace />;

@@ -9,6 +9,7 @@ import {
   forgotPasswordLimiter,
   loginLimiter,
   otpRequestLimiter,
+  profileUpdateLimiter,
   resetPasswordLimiter,
 } from '../middlewares/rateLimit';
 import { validateBody } from '../middlewares/validate';
@@ -271,6 +272,7 @@ authRouter.post(
 authRouter.patch(
   '/me',
   authenticateJwt,
+  profileUpdateLimiter,
   validateBody(updateMeSchema),
   async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
@@ -323,11 +325,6 @@ authRouter.patch(
         if (!body.senha_atual) {
           throw new AppError(400, 'Senha atual é obrigatória para esta alteração');
         }
-        const validCurrent = await bcrypt.compare(body.senha_atual, dbUser.senha_hash);
-        if (!validCurrent) {
-          throw new AppError(401, 'Senha atual incorreta');
-        }
-
         if (!body.otp_code) {
           throw new AppError(400, 'Código de verificação OTP é obrigatório');
         }
@@ -364,6 +361,11 @@ authRouter.patch(
             ip: getClientIp(req),
           });
           otpIdsToConsume.push(verified.otpId);
+        }
+
+        const validCurrent = await bcrypt.compare(body.senha_atual, dbUser.senha_hash);
+        if (!validCurrent) {
+          throw new AppError(401, 'Senha atual incorreta');
         }
       }
 
@@ -493,7 +495,9 @@ authRouter.post(
           });
         } catch (err) {
           if (!(err instanceof AppError && err.statusCode === 429)) {
-            throw err;
+            console.error('[Auth][ForgotPassword] Falha ao disparar OTP de recuperação:', {
+              error: err instanceof Error ? err.message : String(err),
+            });
           }
         }
       }

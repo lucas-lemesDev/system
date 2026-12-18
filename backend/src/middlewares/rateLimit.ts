@@ -52,6 +52,12 @@ export const otpRequestLimiter = createLimiter({
   message: 'Muitas solicitações de código de verificação. Tente novamente em alguns minutos.',
 });
 
+export const profileUpdateLimiter = createLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 15,
+  message: 'Muitas tentativas de atualização de perfil. Tente novamente em instantes.',
+});
+
 export const publicConfirmLimiter = createLimiter({
   windowMs: 15 * 60 * 1000,
   max: 30,

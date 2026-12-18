@@ -6,7 +6,7 @@ Sistema completo de gestão para clínica de pequeno porte (4 salas: 2 individua
 
 - **Backend:** Node.js + Express + TypeScript + Prisma ORM + PostgreSQL 16 (`uuid-ossp`, `btree_gist`, `EXCLUDE USING gist`)
 - **Frontend:** React + Vite + TypeScript + Tailwind CSS (paleta `#884ca4`, `#4b7166`, `#e2a9f1`)
-- **Infraestrutura Local:** Docker Compose (`db`, `backend`, `frontend`)
+- **Infraestrutura Local:** Docker Compose (`db`, `migrate`, `backend`, `frontend` com proxy Nginx `/api`)
 
 ## Configuração e Execução Local
 

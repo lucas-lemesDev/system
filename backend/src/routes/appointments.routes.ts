@@ -618,39 +618,49 @@ appointmentsRouter.post(
         throw new AppError(400, 'horario_fim deve ser posterior a horario_inicio');
       }
 
-      const [sala, servico, profissional, paciente] = await Promise.all([
-        prisma.sala.findUnique({ where: { id: body.sala_id } }),
-        prisma.servico.findUnique({ where: { id: body.servico_id } }),
-        prisma.usuario.findUnique({ where: { id: profissionalId } }),
-        body.paciente_id
-          ? prisma.usuario.findUnique({ where: { id: body.paciente_id } })
-          : Promise.resolve(null),
-      ]);
-
-      if (!sala || !sala.ativa) {
-        throw new AppError(404, 'Sala não encontrada ou inativa');
-      }
-      if (!servico || !servico.ativo) {
-        throw new AppError(404, 'Serviço não encontrado ou inativo');
-      }
-      if (!profissional || !profissional.ativo || profissional.role !== UserRole.PROFISSIONAL) {
-        throw new AppError(400, 'Profissional inválido ou inativo');
-      }
-      if (body.paciente_id && (!paciente || !paciente.ativo || paciente.role !== UserRole.PACIENTE)) {
-        throw new AppError(400, 'Paciente inválido ou inativo');
-      }
-
-      await assertNoFixedScheduleConflict({
-        salaId: sala.id,
-        profissionalId: profissional.id,
-        startUtc,
-        endUtc,
-      });
-
       const { created, notifications } = await prisma.$transaction(async (tx) => {
-        await tx.$queryRaw`
-          SELECT id FROM salas WHERE id = ${sala.id}::uuid FOR UPDATE
+        const lockedRoom = await tx.$queryRaw<Array<{ id: string }>>`
+          SELECT id FROM salas WHERE id = ${body.sala_id}::uuid FOR UPDATE
         `;
+        if (lockedRoom.length === 0) {
+          throw new AppError(404, 'Sala não encontrada ou inativa');
+        }
+
+        const [sala, servico, profissional, paciente] = await Promise.all([
+          tx.sala.findUnique({ where: { id: body.sala_id } }),
+          tx.servico.findUnique({ where: { id: body.servico_id } }),
+          tx.usuario.findUnique({ where: { id: profissionalId } }),
+          body.paciente_id
+            ? tx.usuario.findUnique({ where: { id: body.paciente_id } })
+            : Promise.resolve(null),
+        ]);
+
+        if (!sala || !sala.ativa) {
+          throw new AppError(404, 'Sala não encontrada ou inativa');
+        }
+        if (!servico || !servico.ativo) {
+          throw new AppError(404, 'Serviço não encontrado ou inativo');
+        }
+        if (!profissional || !profissional.ativo || profissional.role !== UserRole.PROFISSIONAL) {
+          throw new AppError(400, 'Profissional inválido ou inativo');
+        }
+        if (
+          body.paciente_id &&
+          (!paciente || !paciente.ativo || paciente.role !== UserRole.PACIENTE)
+        ) {
+          throw new AppError(400, 'Paciente inválido ou inativo');
+        }
+
+        await assertNoFixedScheduleConflict(
+          {
+            salaId: sala.id,
+            profissionalId: profissional.id,
+            startUtc,
+            endUtc,
+          },
+          tx,
+        );
+
         const appointment = await tx.agendamento.create({
           data: {
             paciente_id: body.paciente_id ?? null,

@@ -8,6 +8,7 @@ import {
   getCapturedTestOtps,
   resetOtpProviderForTests,
   ResendEmailOtpProvider,
+  setOtpProviderForTests,
 } from '../src/services/otpService';
 import { ensureTestAdmin, loginAs, loginAsAdmin } from './helpers/auth';
 
@@ -92,13 +93,13 @@ describe('Profile (/auth/me), OTP via Resend & Password Reset (F5 & F6)', () => 
       });
     expect(otpReq.status).toBe(200);
 
-    // Cooldown de 60s bloqueia nova solicitação imediata
+    // Cooldown de 60s bloqueia nova solicitação imediata (mesmo variando o destino)
     const cooldownReq = await request(app)
       .post('/api/v1/auth/me/otp')
       .set('Authorization', `Bearer ${initialToken}`)
       .send({
         proposito: OtpPurpose.ALTERAR_EMAIL,
-        novo_email: newEmail,
+        novo_email: `outro.destino.${Date.now()}@clinica.com`,
         senha_atual: 'SenhaInicial#1',
       });
     expect(cooldownReq.status).toBe(429);
@@ -281,5 +282,52 @@ describe('Profile (/auth/me), OTP via Resend & Password Reset (F5 & F6)', () => 
       else process.env.OTP_EMAIL_FROM = prevFrom;
       vi.resetModules();
     }
+  });
+
+  it('keeps forgot-password neutral (200) even on provider failure and rate-limits PATCH /auth/me', async () => {
+    const email = `anti.enum.${Date.now()}@clinica.com`;
+    const user = await prisma.usuario.create({
+      data: {
+        nome: 'Anti Enum User',
+        email,
+        telefone: '11955551234',
+        senha_hash: await bcrypt.hash('SenhaAntiEnum#1', 8),
+        role: UserRole.PACIENTE,
+        ativo: true,
+      },
+    });
+    createdUserIds.push(user.id);
+
+    setOtpProviderForTests({
+      canal: 'EMAIL',
+      async send() {
+        throw new Error('Resend upstream 502 simulated');
+      },
+    });
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const res = await request(app).post('/api/v1/auth/forgot-password').send({ email });
+      expect(res.status).toBe(200);
+      expect(errorSpy).toHaveBeenCalled();
+    } finally {
+      errorSpy.mockRestore();
+      resetOtpProviderForTests();
+    }
+
+    const { token } = await loginAs(app, email, 'SenhaAntiEnum#1');
+    for (let i = 0; i < 15; i++) {
+      const r = await request(app)
+        .patch('/api/v1/auth/me')
+        .set('Authorization', `Bearer ${token}`)
+        .set('x-test-rate-limit', '1')
+        .send({ nome: `Anti Enum ${i}` });
+      expect(r.status).toBe(200);
+    }
+    const rateLimited = await request(app)
+      .patch('/api/v1/auth/me')
+      .set('Authorization', `Bearer ${token}`)
+      .set('x-test-rate-limit', '1')
+      .send({ nome: 'Bloqueado' });
+    expect(rateLimited.status).toBe(429);
   });
 });

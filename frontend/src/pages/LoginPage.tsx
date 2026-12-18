@@ -6,7 +6,7 @@ import { ApiError, apiRequest } from '../lib/apiClient';
 type AuthMode = 'login' | 'forgot-request' | 'forgot-reset';
 
 export function LoginPage() {
-  const { isAuthenticated, user, login } = useAuth();
+  const { isAuthenticated, user, loading, login } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -19,6 +19,14 @@ export function LoginPage() {
   const [error, setError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+
+  if (loading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-slate-50 text-sm text-slate-500">
+        Verificando sessão...
+      </div>
+    );
+  }
 
   if (isAuthenticated && user) {
     return <Navigate to={user.role === 'PACIENTE' ? '/perfil' : '/agenda'} replace />;
