@@ -3,9 +3,9 @@ import { AppointmentStatus, NotificationType, UserRole } from '@prisma/client';
 import bcrypt from 'bcryptjs';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { runSeed } from '../prisma/seed';
 import { createApp } from '../src/app';
 import { prisma } from '../src/lib/prisma';
+import { ensureTestAdmin, loginAs, loginAsAdmin } from './helpers/auth';
 
 describe('ADM In-App notifications & SSE stream (T4.1 & T4.2 / RN08)', () => {
   const app = createApp();
@@ -20,12 +20,8 @@ describe('ADM In-App notifications & SSE stream (T4.1 & T4.2 / RN08)', () => {
   const createdAppointmentIds: string[] = [];
 
   beforeAll(async () => {
-    await runSeed(prisma);
-    admToken = (
-      await request(app)
-        .post('/api/v1/auth/login')
-        .send({ email: 'admin@exemplo.com', senha: 'admin123' })
-    ).body.token as string;
+    await ensureTestAdmin(prisma);
+    admToken = (await loginAsAdmin(app)).token;
 
     const hash = await bcrypt.hash('senha123', 10);
     const stamp = Date.now();
@@ -43,11 +39,7 @@ describe('ADM In-App notifications & SSE stream (T4.1 & T4.2 / RN08)', () => {
     });
     adm2Id = adm2.id;
 
-    adm2Token = (
-      await request(app)
-        .post('/api/v1/auth/login')
-        .send({ email: adm2Email, senha: 'senha123' })
-    ).body.token as string;
+    adm2Token = (await loginAs(app, adm2Email, 'senha123')).token;
 
     const profEmail = `prof.notif.${stamp}@clinica.com`;
     const prof = await prisma.usuario.create({
@@ -62,11 +54,7 @@ describe('ADM In-App notifications & SSE stream (T4.1 & T4.2 / RN08)', () => {
     });
     profId = prof.id;
 
-    profToken = (
-      await request(app)
-        .post('/api/v1/auth/login')
-        .send({ email: profEmail, senha: 'senha123' })
-    ).body.token as string;
+    profToken = (await loginAs(app, profEmail, 'senha123')).token;
 
     const patient = await prisma.usuario.create({
       data: {

@@ -15,11 +15,11 @@ export type NotificationType =
 export interface AuthUser {
   id: string;
   nome: string;
+  email: string | null;
   role: UserRole;
 }
 
 export interface LoginResponse {
-  token: string;
   user: AuthUser;
 }
 
@@ -43,8 +43,8 @@ export interface RoomDTO {
 export interface UserDTO {
   id: string;
   nome: string;
-  email: string;
-  cpf: string;
+  email: string | null;
+  cpf: string | null;
   telefone: string | null;
   especialidade: string | null;
   role: UserRole;
@@ -77,7 +77,7 @@ export interface AppointmentParticipantDTO {
   status: AppointmentStatus;
   token_confirmacao: string | null;
   criado_em: string;
-  paciente: { id: string; nome: string; email: string; telefone: string | null };
+  paciente: { id: string; nome: string; email: string | null; telefone: string | null };
 }
 
 export interface AppointmentPaymentSummaryDTO {
@@ -105,7 +105,7 @@ export interface AppointmentDTO {
   criado_em: string | null;
   atualizado_em: string | null;
   capacidade_maxima: number | null;
-  paciente: { id: string; nome: string; email: string; telefone: string | null } | null;
+  paciente: { id: string; nome: string; email: string | null; telefone: string | null } | null;
   profissional: { id: string; nome: string; especialidade: string | null };
   sala: { id: string; nome: string; capacidade: number | null };
   servico: { id: string; nome: string; duracao_minutos: number; preco_padrao: number };

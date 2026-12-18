@@ -1,6 +1,7 @@
 import { UserRole } from '@prisma/client';
 import { NextFunction, Request, Response, Router } from 'express';
 import { z } from 'zod';
+import { env } from '../config/env';
 import { AppError } from '../errors/AppError';
 import { prisma } from '../lib/prisma';
 import { authenticateJwt } from '../middlewares/auth';
@@ -13,6 +14,31 @@ import {
 
 const uuidParamSchema = z.string().uuid('ID de notificação inválido');
 
+function parsePagination(req: Request, defaultLimit = 50, maxLimit = 200) {
+  const rawLimit = typeof req.query.limit === 'string' ? Number(req.query.limit) : defaultLimit;
+  const rawPage = typeof req.query.page === 'string' ? Number(req.query.page) : undefined;
+  const rawOffset = typeof req.query.offset === 'string' ? Number(req.query.offset) : undefined;
+
+  if (!Number.isInteger(rawLimit) || rawLimit < 1 || rawLimit > maxLimit) {
+    throw new AppError(400, `Parâmetro limit deve estar entre 1 e ${maxLimit}`);
+  }
+
+  let offset = 0;
+  if (rawOffset !== undefined) {
+    if (!Number.isInteger(rawOffset) || rawOffset < 0) {
+      throw new AppError(400, 'Parâmetro offset inválido');
+    }
+    offset = rawOffset;
+  } else if (rawPage !== undefined) {
+    if (!Number.isInteger(rawPage) || rawPage < 1) {
+      throw new AppError(400, 'Parâmetro page inválido');
+    }
+    offset = (rawPage - 1) * rawLimit;
+  }
+
+  return { limit: rawLimit, offset };
+}
+
 export const notificationsRouter = Router();
 
 notificationsRouter.use(authenticateJwt, requireRoles(UserRole.ADM));
@@ -23,6 +49,7 @@ notificationsRouter.get(
     try {
       const actor = req.user!;
       const lidaQuery = typeof req.query.lida === 'string' ? req.query.lida : undefined;
+      const { limit, offset } = parsePagination(req, 50, 200);
 
       let lidaFilter: boolean | undefined;
       if (lidaQuery !== undefined) {
@@ -32,14 +59,19 @@ notificationsRouter.get(
         lidaFilter = lidaQuery === 'true';
       }
 
-      const [notifications, unreadCount] = await Promise.all([
+      const where = {
+        destinatario_id: actor.id,
+        ...(lidaFilter !== undefined ? { lida: lidaFilter } : {}),
+      };
+
+      const [notifications, total, unreadCount] = await Promise.all([
         prisma.notificacao.findMany({
-          where: {
-            destinatario_id: actor.id,
-            ...(lidaFilter !== undefined ? { lida: lidaFilter } : {}),
-          },
+          where,
           orderBy: { criado_em: 'desc' },
+          take: limit,
+          skip: offset,
         }),
+        prisma.notificacao.count({ where }),
         prisma.notificacao.count({
           where: {
             destinatario_id: actor.id,
@@ -50,6 +82,9 @@ notificationsRouter.get(
 
       res.status(200).json({
         unread_count: unreadCount,
+        total,
+        limit,
+        offset,
         notifications: notifications.map(serializeNotification),
       });
     } catch (err) {
@@ -62,6 +97,10 @@ notificationsRouter.get(
   '/stream',
   async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
+      if (!env.ENABLE_SSE) {
+        throw new AppError(503, 'Streaming SSE desativado neste ambiente');
+      }
+
       const actor = req.user!;
       const unreadCount = await prisma.notificacao.count({
         where: {

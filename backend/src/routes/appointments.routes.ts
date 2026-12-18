@@ -6,6 +6,7 @@ import { env } from '../config/env';
 import { AppError } from '../errors/AppError';
 import { prisma } from '../lib/prisma';
 import { authenticateJwt } from '../middlewares/auth';
+import { publicConfirmLimiter } from '../middlewares/rateLimit';
 import { requireRoles } from '../middlewares/rbac';
 import { validateBody } from '../middlewares/validate';
 import {
@@ -32,22 +33,22 @@ const createAppointmentSchema = z.object({
   profissional_id: z.string().uuid('profissional_id inválido').optional(),
   sala_id: z.string().uuid('sala_id inválido'),
   servico_id: z.string().uuid('servico_id inválido'),
-  horario_inicio: z.string().datetime({ offset: true, message: 'horario_inicio deve ser ISO 8601' }),
-  horario_fim: z.string().datetime({ offset: true, message: 'horario_fim deve ser ISO 8601' }),
-  observacoes: z.string().trim().nullish(),
+  horario_inicio: z.iso.datetime({ offset: true, message: 'horario_inicio deve ser ISO 8601' }),
+  horario_fim: z.iso.datetime({ offset: true, message: 'horario_fim deve ser ISO 8601' }),
+  observacoes: z.string().trim().max(1000, 'Observações devem ter no máximo 1000 caracteres').nullish(),
 });
 
 const updateAppointmentSchema = z.object({
   sala_id: z.string().uuid('sala_id inválido').optional(),
   profissional_id: z.string().uuid('profissional_id inválido').optional(),
   servico_id: z.string().uuid('servico_id inválido').optional(),
-  horario_inicio: z.string().datetime({ offset: true }).optional(),
-  horario_fim: z.string().datetime({ offset: true }).optional(),
-  observacoes: z.string().trim().nullish(),
+  horario_inicio: z.iso.datetime({ offset: true }).optional(),
+  horario_fim: z.iso.datetime({ offset: true }).optional(),
+  observacoes: z.string().trim().max(1000, 'Observações devem ter no máximo 1000 caracteres').nullish(),
 });
 
 const updateStatusSchema = z.object({
-  status: z.nativeEnum(AppointmentStatus),
+  status: z.enum(AppointmentStatus),
 });
 
 const addParticipantSchema = z.object({
@@ -98,6 +99,12 @@ export function serializeAppointment(appointment: PopulatedAppointment) {
         ? appointment.horario_fixo.capacidade_maxima
         : appointment.sala.capacidade;
 
+  const now = new Date();
+  const isAppointmentTokenVisible =
+    appointment.status !== AppointmentStatus.CANCELADO &&
+    appointment.status !== AppointmentStatus.REALIZADO &&
+    appointment.horario_inicio > now;
+
   return {
     id: appointment.id,
     virtual: false,
@@ -110,7 +117,7 @@ export function serializeAppointment(appointment: PopulatedAppointment) {
     horario_inicio: appointment.horario_inicio.toISOString(),
     horario_fim: appointment.horario_fim.toISOString(),
     status: appointment.status,
-    token_confirmacao: appointment.token_confirmacao,
+    token_confirmacao: isAppointmentTokenVisible ? appointment.token_confirmacao : null,
     observacoes: appointment.observacoes,
     criado_em: appointment.criado_em.toISOString(),
     atualizado_em: appointment.atualizado_em.toISOString(),
@@ -122,14 +129,21 @@ export function serializeAppointment(appointment: PopulatedAppointment) {
       ...appointment.servico,
       preco_padrao: Number(appointment.servico.preco_padrao),
     },
-    participantes: appointment.participantes.map((p) => ({
-      agendamento_id: p.agendamento_id,
-      paciente_id: p.paciente_id,
-      status: p.status,
-      token_confirmacao: p.token_confirmacao,
-      criado_em: p.criado_em.toISOString(),
-      paciente: p.paciente,
-    })),
+    participantes: appointment.participantes.map((p) => {
+      const isParticipantTokenVisible =
+        isAppointmentTokenVisible &&
+        p.status !== AppointmentStatus.CANCELADO &&
+        p.status !== AppointmentStatus.REALIZADO;
+
+      return {
+        agendamento_id: p.agendamento_id,
+        paciente_id: p.paciente_id,
+        status: p.status,
+        token_confirmacao: isParticipantTokenVisible ? p.token_confirmacao : null,
+        criado_em: p.criado_em.toISOString(),
+        paciente: p.paciente,
+      };
+    }),
     pagamentos: appointment.pagamentos.map((pay) => ({
       id: pay.id,
       paciente_id: pay.paciente_id,
@@ -159,6 +173,7 @@ export const appointmentsRouter = Router();
 
 appointmentsRouter.get(
   '/confirm/:token',
+  publicConfirmLimiter,
   async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const tokenParse = uuidParamSchema.safeParse(req.params.token);
@@ -166,6 +181,7 @@ appointmentsRouter.get(
         throw new AppError(404, 'Token de confirmação inválido');
       }
       const token = tokenParse.data;
+      const now = new Date();
 
       const appointment = await prisma.agendamento.findUnique({
         where: { token_confirmacao: token },
@@ -181,6 +197,12 @@ appointmentsRouter.get(
       });
 
       if (appointment) {
+        if (appointment.horario_inicio <= now) {
+          throw new AppError(
+            410,
+            'Link de confirmação expirado para atendimento já iniciado ou passado',
+          );
+        }
         res.status(200).json({
           tipo: 'INDIVIDUAL',
           status: appointment.status,
@@ -217,6 +239,13 @@ appointmentsRouter.get(
         throw new AppError(404, 'Token de confirmação inválido');
       }
 
+      if (participant.agendamento.horario_inicio <= now) {
+        throw new AppError(
+          410,
+          'Link de confirmação expirado para atendimento já iniciado ou passado',
+        );
+      }
+
       res.status(200).json({
         tipo: 'PARTICIPANTE',
         status: participant.status,
@@ -237,6 +266,7 @@ appointmentsRouter.get(
 
 appointmentsRouter.post(
   '/confirm/:token',
+  publicConfirmLimiter,
   validateBody(publicConfirmSchema),
   async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
@@ -246,6 +276,7 @@ appointmentsRouter.post(
       }
       const token = tokenParse.data;
       const body = req.body as z.infer<typeof publicConfirmSchema>;
+      const now = new Date();
 
       const { responsePayload, notifications } = await prisma.$transaction(async (tx) => {
         const appt = await tx.agendamento.findUnique({
@@ -271,6 +302,13 @@ appointmentsRouter.post(
             lockedAppt.status === AppointmentStatus.CANCELADO
           ) {
             throw new AppError(409, 'Agendamento já finalizado ou cancelado');
+          }
+
+          if (lockedAppt.horario_inicio <= now) {
+            throw new AppError(
+              410,
+              'Link de confirmação expirado para atendimento já iniciado ou passado',
+            );
           }
 
           const saved = await tx.agendamento.update({
@@ -351,6 +389,13 @@ appointmentsRouter.post(
           lockedParticipant.status === AppointmentStatus.CANCELADO
         ) {
           throw new AppError(409, 'Agendamento já finalizado ou cancelado');
+        }
+
+        if (lockedParticipant.agendamento.horario_inicio <= now) {
+          throw new AppError(
+            410,
+            'Link de confirmação expirado para atendimento já iniciado ou passado',
+          );
         }
 
         const savedParticipant = await tx.agendamentoParticipante.update({
@@ -436,6 +481,10 @@ appointmentsRouter.get(
 
       if (rangeEnd <= rangeStart) {
         throw new AppError(400, 'data_fim deve ser posterior a data_inicio');
+      }
+
+      if (Math.floor((rangeEnd.getTime() - rangeStart.getTime()) / 86_400_000) > 93) {
+        throw new AppError(400, 'Intervalo máximo de consulta da agenda é de 93 dias');
       }
 
       // RN02: Profissional só visualiza a própria agenda
@@ -569,36 +618,49 @@ appointmentsRouter.post(
         throw new AppError(400, 'horario_fim deve ser posterior a horario_inicio');
       }
 
-      const [sala, servico, profissional, paciente] = await Promise.all([
-        prisma.sala.findUnique({ where: { id: body.sala_id } }),
-        prisma.servico.findUnique({ where: { id: body.servico_id } }),
-        prisma.usuario.findUnique({ where: { id: profissionalId } }),
-        body.paciente_id
-          ? prisma.usuario.findUnique({ where: { id: body.paciente_id } })
-          : Promise.resolve(null),
-      ]);
-
-      if (!sala || !sala.ativa) {
-        throw new AppError(404, 'Sala não encontrada ou inativa');
-      }
-      if (!servico || !servico.ativo) {
-        throw new AppError(404, 'Serviço não encontrado ou inativo');
-      }
-      if (!profissional || !profissional.ativo || profissional.role !== UserRole.PROFISSIONAL) {
-        throw new AppError(400, 'Profissional inválido ou inativo');
-      }
-      if (body.paciente_id && (!paciente || !paciente.ativo || paciente.role !== UserRole.PACIENTE)) {
-        throw new AppError(400, 'Paciente inválido ou inativo');
-      }
-
-      await assertNoFixedScheduleConflict({
-        salaId: sala.id,
-        profissionalId: profissional.id,
-        startUtc,
-        endUtc,
-      });
-
       const { created, notifications } = await prisma.$transaction(async (tx) => {
+        const lockedRoom = await tx.$queryRaw<Array<{ id: string }>>`
+          SELECT id FROM salas WHERE id = ${body.sala_id}::uuid FOR UPDATE
+        `;
+        if (lockedRoom.length === 0) {
+          throw new AppError(404, 'Sala não encontrada ou inativa');
+        }
+
+        const [sala, servico, profissional, paciente] = await Promise.all([
+          tx.sala.findUnique({ where: { id: body.sala_id } }),
+          tx.servico.findUnique({ where: { id: body.servico_id } }),
+          tx.usuario.findUnique({ where: { id: profissionalId } }),
+          body.paciente_id
+            ? tx.usuario.findUnique({ where: { id: body.paciente_id } })
+            : Promise.resolve(null),
+        ]);
+
+        if (!sala || !sala.ativa) {
+          throw new AppError(404, 'Sala não encontrada ou inativa');
+        }
+        if (!servico || !servico.ativo) {
+          throw new AppError(404, 'Serviço não encontrado ou inativo');
+        }
+        if (!profissional || !profissional.ativo || profissional.role !== UserRole.PROFISSIONAL) {
+          throw new AppError(400, 'Profissional inválido ou inativo');
+        }
+        if (
+          body.paciente_id &&
+          (!paciente || !paciente.ativo || paciente.role !== UserRole.PACIENTE)
+        ) {
+          throw new AppError(400, 'Paciente inválido ou inativo');
+        }
+
+        await assertNoFixedScheduleConflict(
+          {
+            salaId: sala.id,
+            profissionalId: profissional.id,
+            startUtc,
+            endUtc,
+          },
+          tx,
+        );
+
         const appointment = await tx.agendamento.create({
           data: {
             paciente_id: body.paciente_id ?? null,

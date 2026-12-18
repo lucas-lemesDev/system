@@ -60,22 +60,68 @@ jobs:
       - name: Pull Vercel Project Settings & Environment
         run: vercel pull --yes --environment=production --token=${{ secrets.VERCEL_TOKEN }}
 
-      - name: Pull Frontend Production Env for Vite
+      - name: Pull Frontend Production Env for Vite & Configure Proxy Rewrite
         env:
+          FALLBACK_BACKEND_API_ORIGIN: ${{ secrets.BACKEND_API_ORIGIN }}
           FALLBACK_VITE_API_URL: ${{ secrets.VITE_API_URL }}
         run: |
           vercel env pull frontend/.env.production.local --environment=production --yes --token=${{ secrets.VERCEL_TOKEN }}
           touch frontend/.env.production.local
-          if ! grep -Eq '^VITE_API_URL="?[^"\r\n]+' frontend/.env.production.local; then
-            if [ -n "$FALLBACK_VITE_API_URL" ]; then
-              printf 'VITE_API_URL=%s\n' "$FALLBACK_VITE_API_URL" >> frontend/.env.production.local
-            else
-              echo "::error::VITE_API_URL não encontrada em Environment Variables (Production) do projeto Frontend na Vercel nem nos Secrets do GitHub."
-              exit 1
-            fi
+
+          extract_var() {
+            local key="$1"
+            local val=""
+            for f in .vercel/.env.production.local frontend/.env.production.local; do
+              if [ -f "$f" ]; then
+                local found
+                found=$(grep -E "^${key}=" "$f" | tail -n 1 | cut -d '=' -f 2- | tr -d '"' | tr -d "'" | tr -d '\r' || true)
+                if [ -n "$found" ]; then
+                  val="$found"
+                fi
+              fi
+            done
+            printf '%s' "$val"
+          }
+
+          BACKEND_URL=$(extract_var "BACKEND_API_ORIGIN")
+          if [ -z "$BACKEND_URL" ]; then
+            BACKEND_URL="$FALLBACK_BACKEND_API_ORIGIN"
+          fi
+          if [ -z "$BACKEND_URL" ]; then
+            BACKEND_URL=$(extract_var "VITE_API_URL")
+          fi
+          if [ -z "$BACKEND_URL" ]; then
+            BACKEND_URL="$FALLBACK_VITE_API_URL"
           fi
 
+          if ! printf '%s' "$BACKEND_URL" | grep -Eq '^https?://[^[:space:]]+'; then
+            echo "::error::URL absoluta do backend (BACKEND_API_ORIGIN ou VITE_API_URL iniciando com https://) não encontrada ou inválida. Valor lido: '${BACKEND_URL}'."
+            exit 1
+          fi
+
+          BACKEND_URL="${BACKEND_URL%/}"
+          BACKEND_API_URL="${BACKEND_URL%/api/v1}/api/v1"
+          node -e '
+            const fs = require("fs");
+            const file = "frontend/vercel.json";
+            const cfg = JSON.parse(fs.readFileSync(file, "utf8"));
+            const dest = process.argv[1] + "/:path*";
+            const rewrites = (cfg.rewrites || []).filter((r) => r.source !== "/api/v1/:path*");
+            cfg.rewrites = [{ source: "/api/v1/:path*", destination: dest }, ...rewrites];
+            fs.writeFileSync(file, JSON.stringify(cfg, null, 2) + "\n");
+          ' "$BACKEND_API_URL"
+
+          for envfile in .vercel/.env.production.local frontend/.env.production.local; do
+            if [ -f "$envfile" ]; then
+              grep -v '^VITE_API_URL=' "$envfile" > "${envfile}.tmp" || true
+              printf 'VITE_API_URL=/api/v1\n' >> "${envfile}.tmp"
+              mv "${envfile}.tmp" "$envfile"
+            fi
+          done
+
       - name: Build Prebuilt Output
+        env:
+          VITE_API_URL: /api/v1
         run: vercel build --prod --token=${{ secrets.VERCEL_TOKEN }}
 
       - name: Deploy Prebuilt to Vercel

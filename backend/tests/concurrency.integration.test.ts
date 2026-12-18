@@ -2,9 +2,9 @@ import { UserRole } from '@prisma/client';
 import bcrypt from 'bcryptjs';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { runSeed } from '../prisma/seed';
 import { createApp } from '../src/app';
 import { prisma } from '../src/lib/prisma';
+import { ensureTestAdmin, loginAsAdmin } from './helpers/auth';
 
 describe('Integration: High-contention concurrency & FOR UPDATE (T6.1 / RN01 / RN06 / RN07 / RN09)', () => {
   const app = createApp();
@@ -16,12 +16,8 @@ describe('Integration: High-contention concurrency & FOR UPDATE (T6.1 / RN01 / R
   const createdAppointmentIds: string[] = [];
 
   beforeAll(async () => {
-    await runSeed(prisma);
-    admToken = (
-      await request(app)
-        .post('/api/v1/auth/login')
-        .send({ email: 'admin@exemplo.com', senha: 'admin123' })
-    ).body.token as string;
+    await ensureTestAdmin(prisma);
+    admToken = (await loginAsAdmin(app)).token;
 
     const rooms = await prisma.sala.findMany({ orderBy: { nome: 'asc' } });
     roomIds = rooms.map((r) => r.id);

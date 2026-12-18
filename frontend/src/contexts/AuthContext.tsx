@@ -1,37 +1,66 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
-import {
-  apiRequest,
-  setUnauthorizedHandler,
-  TOKEN_STORAGE_KEY,
-  USER_STORAGE_KEY,
-} from '../lib/apiClient';
-import type { AuthUser, LoginResponse } from '../types/api';
+import { apiRequest, setUnauthorizedHandler } from '../lib/apiClient';
+import type { AuthUser, LoginResponse, UserDTO } from '../types/api';
 import { AuthContext } from './authContextObject';
 
-function readStoredUser(): AuthUser | null {
-  try {
-    const raw = localStorage.getItem(USER_STORAGE_KEY);
-    return raw ? (JSON.parse(raw) as AuthUser) : null;
-  } catch {
-    return null;
-  }
-}
-
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [token, setToken] = useState<string | null>(() => localStorage.getItem(TOKEN_STORAGE_KEY));
-  const [user, setUser] = useState<AuthUser | null>(() => readStoredUser());
+  const [user, setUser] = useState<AuthUser | null>(null);
+  const [loading, setLoading] = useState(true);
 
-  const logout = useCallback(() => {
-    localStorage.removeItem(TOKEN_STORAGE_KEY);
-    localStorage.removeItem(USER_STORAGE_KEY);
-    setToken(null);
+  const clearSession = useCallback(() => {
     setUser(null);
   }, []);
 
+  const refreshUser = useCallback(async (): Promise<AuthUser | null> => {
+    try {
+      const me = await apiRequest<UserDTO>('/auth/me', { skipAuth: true });
+      const authUser: AuthUser = {
+        id: me.id,
+        nome: me.nome,
+        email: me.email,
+        role: me.role,
+      };
+      setUser(authUser);
+      return authUser;
+    } catch {
+      setUser(null);
+      return null;
+    }
+  }, []);
+
   useEffect(() => {
-    setUnauthorizedHandler(logout);
+    setUnauthorizedHandler(clearSession);
     return () => setUnauthorizedHandler(null);
-  }, [logout]);
+  }, [clearSession]);
+
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      try {
+        const me = await apiRequest<UserDTO>('/auth/me', { skipAuth: true });
+        if (active) {
+          setUser({
+            id: me.id,
+            nome: me.nome,
+            email: me.email,
+            role: me.role,
+          });
+        }
+      } catch {
+        if (active) {
+          setUser(null);
+        }
+      } finally {
+        if (active) {
+          setLoading(false);
+        }
+      }
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const login = useCallback(async (email: string, senha: string): Promise<AuthUser> => {
     const data = await apiRequest<LoginResponse>('/auth/login', {
@@ -40,24 +69,32 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       body: JSON.stringify({ email, senha }),
     });
 
-    localStorage.setItem(TOKEN_STORAGE_KEY, data.token);
-    localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(data.user));
-    setToken(data.token);
     setUser(data.user);
     return data.user;
   }, []);
 
+  const logout = useCallback(async (): Promise<void> => {
+    try {
+      await apiRequest('/auth/logout', { method: 'POST', skipAuth: true });
+    } catch {
+      // Limpa estado local mesmo se a sessão já tiver expirado
+    } finally {
+      setUser(null);
+    }
+  }, []);
+
   const value = useMemo(
     () => ({
-      token,
       user,
-      isAuthenticated: Boolean(token && user),
+      loading,
+      isAuthenticated: Boolean(user),
       isAdmin: user?.role === 'ADM',
       isProfessional: user?.role === 'PROFISSIONAL',
       login,
       logout,
+      refreshUser,
     }),
-    [token, user, login, logout],
+    [user, loading, login, logout, refreshUser],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

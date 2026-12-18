@@ -44,16 +44,32 @@ enum NotificationType {
   @@map("notification_type")
 }
 
+enum OtpChannel {
+  EMAIL
+  WHATSAPP
+
+  @@map("otp_channel")
+}
+
+enum OtpPurpose {
+  ALTERAR_EMAIL
+  ALTERAR_SENHA
+  RESET_SENHA
+
+  @@map("otp_purpose")
+}
+
 model Usuario {
   id            String   @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
   nome          String   @db.VarChar(100)
-  email         String   @unique @db.VarChar(150)
+  email         String?  @unique @db.VarChar(150)
   senha_hash    String   @db.VarChar(255)
-  cpf           String   @unique @db.VarChar(14)
+  cpf           String?  @unique @db.VarChar(14)
   telefone      String?  @db.VarChar(20)
   especialidade String?  @db.VarChar(100)
   role          UserRole @default(PACIENTE)
   ativo         Boolean  @default(true)
+  token_version Int      @default(0)
   criado_em     DateTime @default(now()) @db.Timestamptz(6)
   atualizado_em DateTime @default(now()) @updatedAt @db.Timestamptz(6)
 
@@ -66,6 +82,7 @@ model Usuario {
   pagamentos_registrados Pagamento[]               @relation("PagamentoRegistrador")
   logs_acesso            LogAcesso[]
   notificacoes           Notificacao[]
+  otp_codes              OtpCode[]
 
   @@index([email], map: "idx_usuarios_email")
   @@map("usuarios")
@@ -197,12 +214,34 @@ model LogAcesso {
   acao       String   @db.VarChar(100)
   recurso    String?  @db.VarChar(150)
   ip         String?  @db.VarChar(45)
+  detalhes   Json?    @db.JsonB
   criado_em  DateTime @default(now()) @db.Timestamptz(6)
 
   usuario Usuario? @relation(fields: [usuario_id], references: [id], onDelete: SetNull)
 
   @@index([usuario_id, criado_em], map: "idx_logs_acesso_usuario")
   @@map("logs_acesso")
+}
+
+model OtpCode {
+  id             String     @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  usuario_id     String?    @db.Uuid
+  destino        String     @db.VarChar(150)
+  canal          OtpChannel @default(EMAIL)
+  proposito      OtpPurpose
+  codigo_hash    String     @db.VarChar(64)
+  payload_meta   Json?      @db.JsonB
+  tentativas     Int        @default(0)
+  max_tentativas Int        @default(5)
+  expira_em      DateTime   @db.Timestamptz(6)
+  usado_em       DateTime?  @db.Timestamptz(6)
+  criado_em      DateTime   @default(now()) @db.Timestamptz(6)
+
+  usuario Usuario? @relation(fields: [usuario_id], references: [id], onDelete: Cascade)
+
+  @@index([destino, proposito, criado_em(sort: Desc)], map: "idx_otp_codes_destino_proposito")
+  @@index([usuario_id, proposito, criado_em(sort: Desc)], map: "idx_otp_codes_usuario_proposito")
+  @@map("otp_codes")
 }
 
 model Notificacao {

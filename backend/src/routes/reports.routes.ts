@@ -34,7 +34,36 @@ function parseReportRange(rawStart?: string, rawEnd?: string): { startUtc: Date;
     throw new AppError(400, 'data_fim deve ser posterior a data_inicio');
   }
 
+  if (Math.floor((endUtc.getTime() - startUtc.getTime()) / 86_400_000) > 366) {
+    throw new AppError(400, 'Intervalo máximo de consulta de relatórios é de 366 dias');
+  }
+
   return { startUtc, endUtc };
+}
+
+function parsePagination(req: Request, defaultLimit = 100, maxLimit = 500) {
+  const rawLimit = typeof req.query.limit === 'string' ? Number(req.query.limit) : defaultLimit;
+  const rawPage = typeof req.query.page === 'string' ? Number(req.query.page) : undefined;
+  const rawOffset = typeof req.query.offset === 'string' ? Number(req.query.offset) : undefined;
+
+  if (!Number.isInteger(rawLimit) || rawLimit < 1 || rawLimit > maxLimit) {
+    throw new AppError(400, `Parâmetro limit deve estar entre 1 e ${maxLimit}`);
+  }
+
+  let offset = 0;
+  if (rawOffset !== undefined) {
+    if (!Number.isInteger(rawOffset) || rawOffset < 0) {
+      throw new AppError(400, 'Parâmetro offset inválido');
+    }
+    offset = rawOffset;
+  } else if (rawPage !== undefined) {
+    if (!Number.isInteger(rawPage) || rawPage < 1) {
+      throw new AppError(400, 'Parâmetro page inválido');
+    }
+    offset = (rawPage - 1) * rawLimit;
+  }
+
+  return { limit: rawLimit, offset };
 }
 
 export const reportsRouter = Router();
@@ -51,51 +80,68 @@ reportsRouter.get(
         typeof req.query.data_inicio === 'string' ? req.query.data_inicio : undefined;
       const rawEnd = typeof req.query.data_fim === 'string' ? req.query.data_fim : undefined;
       const { startUtc, endUtc } = parseReportRange(rawStart, rawEnd);
+      const { limit, offset } = parsePagination(req, 100, 500);
 
-      const payments = await prisma.pagamento.findMany({
-        where: {
-          pago_em: { gte: startUtc, lte: endUtc },
-        },
-        include: {
-          paciente: { select: { id: true, nome: true } },
-          agendamento: {
-            select: {
-              id: true,
-              horario_inicio: true,
-              profissional: { select: { id: true, nome: true } },
-              servico: { select: { id: true, nome: true } },
-              sala: { select: { id: true, nome: true } },
+      const where = {
+        pago_em: { gte: startUtc, lte: endUtc },
+      };
+
+      const [groupedByMethod, totalCount, payments] = await Promise.all([
+        prisma.pagamento.groupBy({
+          by: ['metodo_pagamento'],
+          where,
+          _count: { _all: true },
+          _sum: { valor_pago: true },
+        }),
+        prisma.pagamento.count({ where }),
+        prisma.pagamento.findMany({
+          where,
+          include: {
+            paciente: { select: { id: true, nome: true } },
+            agendamento: {
+              select: {
+                id: true,
+                horario_inicio: true,
+                profissional: { select: { id: true, nome: true } },
+                servico: { select: { id: true, nome: true } },
+                sala: { select: { id: true, nome: true } },
+              },
             },
           },
-        },
-        orderBy: { pago_em: 'desc' },
-      });
+          orderBy: { pago_em: 'desc' },
+          take: limit,
+          skip: offset,
+        }),
+      ]);
 
-      const methodTotals = new Map<PaymentMethod, { quantidade: number; total: number }>();
       let totalArrecadado = 0;
-
-      const serializedPayments = payments.map((p) => {
-        const valor = Number(p.valor_pago);
-        totalArrecadado += valor;
-        const curr = methodTotals.get(p.metodo_pagamento) ?? { quantidade: 0, total: 0 };
-        curr.quantidade += 1;
-        curr.total = Number((curr.total + valor).toFixed(2));
-        methodTotals.set(p.metodo_pagamento, curr);
-
+      const porMetodo = groupedByMethod.map((group: {
+        metodo_pagamento: PaymentMethod;
+        _count: { _all: number };
+        _sum: { valor_pago: unknown };
+      }) => {
+        const total = Number(Number(group._sum.valor_pago ?? 0).toFixed(2));
+        totalArrecadado += total;
         return {
-          id: p.id,
-          agendamento_id: p.agendamento_id,
-          paciente_id: p.paciente_id,
-          paciente_nome: p.paciente?.nome ?? null,
-          profissional_id: p.agendamento.profissional.id,
-          profissional_nome: p.agendamento.profissional.nome,
-          servico_nome: p.agendamento.servico.nome,
-          sala_nome: p.agendamento.sala.nome,
-          valor_pago: valor,
-          metodo_pagamento: p.metodo_pagamento,
-          pago_em: p.pago_em.toISOString(),
+          metodo_pagamento: group.metodo_pagamento,
+          quantidade: group._count._all,
+          total,
         };
       });
+
+      const serializedPayments = payments.map((p) => ({
+        id: p.id,
+        agendamento_id: p.agendamento_id,
+        paciente_id: p.paciente_id,
+        paciente_nome: p.paciente?.nome ?? null,
+        profissional_id: p.agendamento.profissional.id,
+        profissional_nome: p.agendamento.profissional.nome,
+        servico_nome: p.agendamento.servico.nome,
+        sala_nome: p.agendamento.sala.nome,
+        valor_pago: Number(p.valor_pago),
+        metodo_pagamento: p.metodo_pagamento,
+        pago_em: p.pago_em.toISOString(),
+      }));
 
       await logAccess({
         usuarioId: actor.id,
@@ -110,12 +156,13 @@ reportsRouter.get(
           data_fim: endUtc.toISOString(),
         },
         total_arrecadado: Number(totalArrecadado.toFixed(2)),
-        quantidade_pagamentos: serializedPayments.length,
-        por_metodo: Array.from(methodTotals.entries()).map(([metodo_pagamento, stats]) => ({
-          metodo_pagamento,
-          quantidade: stats.quantidade,
-          total: stats.total,
-        })),
+        quantidade_pagamentos: totalCount,
+        por_metodo: porMetodo,
+        pagination: {
+          total: totalCount,
+          limit,
+          offset,
+        },
         pagamentos: serializedPayments,
       });
     } catch (err) {
